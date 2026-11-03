@@ -57,6 +57,117 @@ function _set_yaml_key!(filepath::AbstractString, key::AbstractString, value)
     YAML.write_file(filepath, d)
 end
 
+"""
+`ObjScale` multiplies the whole objective, so with `ObjScale = s` the Benders upper bound must be
+`s` times the known optimum. Run example 1 on a temporary copy with `ObjScale = 2`. If the planning
+problem scaled `vTHETA` again (it already approximates scaled subproblem costs), operating costs
+would be weighted by s² against investment, and the bound would be far off.
+"""
+function run_objscale_test(optimizer; obj_scale::Real = 2, rtol::Float64 = OBJECTIVE_RTOL)
+    mktempdir() do tmp
+        case_dir = joinpath(tmp, "1_three_zones_objscale")
+        cp(joinpath(@__DIR__, "benders", "1_three_zones"), case_dir)
+        for d in ("results", "results_benders")
+            rm(joinpath(case_dir, d); recursive = true, force = true)
+        end
+        settings = joinpath(case_dir, "settings", "genx_settings.yml")
+        _set_yaml_key!(settings, "Benders", 1)
+        _set_yaml_key!(settings, "ObjScale", obj_scale)
+        _set_yaml_key!(settings, "OverwriteResults", 1)
+        _set_yaml_key!(settings, "PrintModel", 0)
+
+        redirect_stdout(devnull) do
+            run_genx_case!(case_dir, optimizer)
+        end
+        conv = CSV.read(joinpath(case_dir, "results_benders", "benders_convergence.csv"), DataFrame)
+        ub, lb = conv[end, :UB], conv[end, :LB]
+
+        @test abs(ub - lb) / max(abs(ub), 1.0) ≤ rtol
+
+        obj_known = KNOWN_OPTIMA[1]
+        rel_diff = abs(ub / obj_scale - obj_known) / max(abs(obj_known), 1.0)
+        parity_ok = @test rel_diff ≤ rtol
+        write_testlog("1_three_zones_objscale",
+            "ObjScale=$obj_scale | known=$obj_known | Benders UB/ObjScale=$(ub / obj_scale) | rel_diff=$(round(rel_diff; sigdigits=3))",
+            parity_ok)
+    end
+end
+
+"""
+Run test case 13 with `ObjScale = obj_scale` and its market sell and buy prices multiplied by
+`sell_price_factor` and `buy_price_factor`, chosen so that market revenue (sales at positive
+prices, purchases at negative ones) makes every subproblem's objective negative. The Benders bounds
+must bracket the monolithic optimum: a lower bound on `vTHETA` that left out `ObjScale`, or the
+revenue from purchases, would cut off those objectives and push the lower bound above the optimum.
+The CO2 cap is off, so that HiGHS can solve the case (see `GUROBI_ONLY_CASES`). The monolithic
+solve uses dual simplex on one thread, as the Benders solves do: with the case's interior-point
+settings and HiGHS.jl's default of half the cores as threads on Windows, the Windows CI sometimes
+got no solution (`OTHER_ERROR`).
+"""
+function run_market_revenue_test(; obj_scale::Real, sell_price_factor::Real,
+    buy_price_factor::Real)
+    mktempdir() do tmp
+        case_dir = joinpath(tmp, "13_three_zones_w_markets")
+        cp(joinpath(@__DIR__, "benders", "13_three_zones_w_markets"), case_dir)
+        settings_path = joinpath(case_dir, "settings")
+        genx_settings = joinpath(settings_path, "genx_settings.yml")
+        _set_yaml_key!(genx_settings, "CO2Cap", 0)
+        _set_yaml_key!(genx_settings, "ObjScale", obj_scale)
+        highs_settings = joinpath(settings_path, "highs_settings.yml")
+        _set_yaml_key!(highs_settings, "Method", "simplex")
+        _set_yaml_key!(highs_settings, "threads", 1)
+        prices_csv = joinpath(case_dir, "system", "Market_price.csv")
+        prices = CSV.read(prices_csv, DataFrame)
+        for c in names(prices)[2:end]
+            factor = startswith(c, "SellPrice") ? sell_price_factor : buy_price_factor
+            prices[!, c] = prices[!, c] .* factor
+        end
+        CSV.write(prices_csv, prices)
+
+        function load_case(benders::Int)
+            _set_yaml_key!(genx_settings, "Benders", benders)
+            setup = redirect_stdout(devnull) do
+                configure_settings(genx_settings, joinpath(settings_path, "output_settings.yml"))
+            end
+            merge!(setup, GenX.configure_benders(joinpath(settings_path, "benders_settings.yml")))
+            setup["settings_path"] = settings_path
+            inputs = redirect_stdout(devnull) do
+                load_inputs(setup, case_dir)
+            end
+            return setup, inputs
+        end
+
+        setup, inputs = load_case(0)
+        EP = redirect_stdout(devnull) do
+            GenX.generate_model(setup, inputs,
+                GenX.configure_solver(settings_path, HiGHS.Optimizer; solver_name = "highs"))
+        end
+        @objective(EP, Min, setup["ObjScale"] * EP[:eObj])
+        set_silent(EP)
+        optimize!(EP)
+        @test termination_status(EP) == MOI.OPTIMAL
+        optimum = objective_value(EP)
+
+        setup, inputs = load_case(1)
+        benders_inputs = redirect_stdout(devnull) do
+            GenX.generate_benders_inputs(setup, inputs, GenX.separate_inputs_subperiods(inputs),
+                HiGHS.Optimizer)
+        end
+        results = with_logger(ConsoleLogger(stderr, Logging.Error)) do
+            redirect_stdout(devnull) do
+                GenX.MacroEnergySolvers.benders(benders_inputs["planning_problem"],
+                    benders_inputs["subproblems"], benders_inputs["planning_variables_sub"], setup)
+            end
+        end
+        lb, ub = results.LB_hist[end], results.UB_hist[end]
+        # The case the bound has to allow for: every subproblem objective is negative.
+        @test all(results.subop_sol[w].op_cost < 0 for w in keys(results.subop_sol))
+        @test lb <= optimum + 1e-6 * abs(optimum)
+        @test optimum <= ub + 1e-6 * abs(optimum)
+        @test abs(ub - lb) / abs(ub) <= setup[:ConvTol]
+    end
+end
+
 # ---------------------------------------------------------------------------
 # Per-case test function
 # ---------------------------------------------------------------------------
@@ -146,17 +257,41 @@ end
         end
     end
 
-    # Market sales can make a subperiod's operational cost negative, so the lower bound on
-    # vTHETA must allow for the largest possible sales revenue in that subperiod
-    planning_problem = redirect_stdout(devnull) do
-        GenX.generate_planning_problem(setup, inputs, optimizer_with_attributes(HiGHS.Optimizer))
+    # The market can make a subperiod's operational cost negative, so the lower bound on vTHETA
+    # must allow for the largest market revenue in that subperiod, from sales at positive prices
+    # and purchases at negative ones, in the units of the subproblem objective vTHETA
+    # approximates, which include ObjScale. Case 13's buy prices are all positive, so they are
+    # also negated.
+    buy_prices = copy(inputs["Market_BuyPrices"])
+    for (obj_scale, buy_sign) in ((1, 1), (2, 1), (0.5, -1))
+        setup["ObjScale"] = obj_scale
+        inputs["Market_BuyPrices"] = buy_sign .* buy_prices
+        planning_problem = redirect_stdout(devnull) do
+            GenX.generate_planning_problem(setup, inputs, optimizer_with_attributes(HiGHS.Optimizer))
+        end
+        for w in 1:inputs["REP_PERIOD"]
+            Tw = ((w - 1) * H + 1):(w * H)
+            sales = sum(inputs["omega"][t] * max(inputs["Market_SellPrices"][m, t], 0.0) *
+                        inputs["Mrkt_Max_Sell"][m] for m in inputs["MZ"], t in Tw)
+            purchases = sum(inputs["omega"][t] * max(-inputs["Market_BuyPrices"][m, t], 0.0) *
+                            inputs["Mrkt_Max_Buy"][m] for m in inputs["MZ"], t in Tw)
+            @test (purchases > 0) == (buy_sign < 0)
+            @test lower_bound(planning_problem[:vTHETA][w]) ≈
+                  min(setup[:ThetaLB], -obj_scale * (sales + purchases))
+        end
     end
-    for w in 1:inputs["REP_PERIOD"]
-        Tw = ((w - 1) * H + 1):(w * H)
-        max_revenue = sum(inputs["omega"][t] * max(inputs["Market_SellPrices"][m, t], 0.0) *
-                          inputs["Mrkt_Max_Sell"][m] for m in inputs["MZ"], t in Tw)
-        @test lower_bound(planning_problem[:vTHETA][w]) ≈ min(setup[:ThetaLB], -max_revenue)
-    end
+end
+
+@testset "Benders objective scaling (ObjScale = 2)" begin
+    run_objscale_test(_BENDERS_OPTIMIZER)
+end
+
+@testset "Benders with market sales (ObjScale = 2)" begin
+    run_market_revenue_test(obj_scale = 2, sell_price_factor = 20, buy_price_factor = 20)
+end
+
+@testset "Benders with negative market buy prices (ObjScale = 0.5)" begin
+    run_market_revenue_test(obj_scale = 0.5, sell_price_factor = 1, buy_price_factor = -1)
 end
 
 @testset "Benders vs Known Optimum" begin

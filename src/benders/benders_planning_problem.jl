@@ -52,7 +52,10 @@ function generate_planning_problem(setup::Dict, inputs::Dict, OPTIMIZER::MOI.Opt
     end
 
     ## Define the objective function
-    @objective(EP, Min, setup["ObjScale"]*(EP[:eObj]+sum(vTHETA)))
+    # Each vTHETA[w] approximates subproblem w's objective, which already includes ObjScale
+    # (generate_operation_subproblem), so it enters with coefficient 1. The Benders solver also
+    # recovers the planning cost as the objective minus sum(vTHETA), which needs that coefficient.
+    @objective(EP, Min, setup["ObjScale"]*EP[:eObj] + sum(vTHETA))
 
 	# eAvailableCapacity maps an integer index to each individual capacity decision variable
 	# appearing in the total-capacity expressions. MacroEnergySolvers consumes it via
@@ -110,14 +113,16 @@ end
 @doc raw"""
 	set_market_theta_lb!(EP, inputs, setup)
 
-Lower the bound on each recourse variable `vTHETA[w]` so that it stays valid when market sales
-make the operational cost of subperiod `w` negative.
+Lower the bound on each recourse variable `vTHETA[w]` so that it stays valid when the market makes
+the operational cost of subperiod `w` negative.
 
-Apart from market sales, the subproblem objective is a sum of non-negative costs, so it cannot
-fall below minus the largest possible sales revenue in the subperiod:
+Apart from the market, the subproblem cost is a sum of non-negative costs. The market can lower it
+by at most the revenue from selling at positive prices and buying at negative prices, both at their
+limits: with `MarketDualFlow: 1`, which Benders requires, a zone can buy and sell in the same hour.
+`vTHETA[w]` approximates the subproblem objective, which is that cost times `ObjScale` ``s``, so
 
 ```math
-\theta_w \geq -\sum_{t \in \mathcal{T}_w} \omega_t \sum_{z \in \mathcal{M}} \max(\pi^{sell}_{z,t}, 0) \, \overline{\Theta}^{Mkt}_{z}
+\theta_w \geq -s \sum_{t \in \mathcal{T}_w} \omega_t \sum_{z \in \mathcal{M}} \left( \max(\pi^{sell}_{z,t}, 0) \, \overline{\Theta}^{Mkt}_{z} + \max(-\pi^{buy}_{z,t}, 0) \, \overline{\Pi}^{Mkt}_{z} \right)
 ```
 
 The bound on `vTHETA[w]` is set to the smaller of this value and `setup[:ThetaLB]`.
@@ -127,9 +132,11 @@ function set_market_theta_lb!(EP::Model, inputs::Dict, setup::Dict)
 	MZ = inputs["MZ"]
 	for w in 1:inputs["REP_PERIOD"]
 		Tw = ((w - 1) * H + 1):(w * H)
-		max_revenue = sum(inputs["omega"][t] * max(inputs["Market_SellPrices"][m, t], 0.0) *
-			inputs["Mrkt_Max_Sell"][m] for m in MZ, t in Tw; init = 0.0)
-		set_lower_bound(EP[:vTHETA][w], min(setup[:ThetaLB], -max_revenue))
+		max_revenue = sum(inputs["omega"][t] *
+			(max(inputs["Market_SellPrices"][m, t], 0.0) * inputs["Mrkt_Max_Sell"][m] +
+			 max(-inputs["Market_BuyPrices"][m, t], 0.0) * inputs["Mrkt_Max_Buy"][m])
+			for m in MZ, t in Tw; init = 0.0)
+		set_lower_bound(EP[:vTHETA][w], min(setup[:ThetaLB], -setup["ObjScale"] * max_revenue))
 	end
 end
 

@@ -169,6 +169,13 @@ function investment_discharge_vre_stor!(EP::Model, inputs::Dict, setup::Dict)
             add_to_expression!(EP[:eObj], eTotalCFixDC)
         end
 
+        # Constraint: Existing capacity variable is equal to existing capacity specified in the input file
+        if MultiStage == 1
+            @constraint(EP,
+                cExistingCapDC[y in DC],
+                EP[:vEXISTINGDCCAP][y]==by_rid(y, :existing_cap_inverter_mw))
+        end
+
         # Constraints: Retirements and capacity additions
         # Cannot retire more capacity than existing capacity for VRE-STOR technologies
         @constraint(EP, cMaxRet_DC[y = RET_CAP_DC], vRETDCCAP[y]<=eExistingCapDC[y])
