@@ -1,6 +1,7 @@
 module TestThreeZones
 
 using Test
+using YAML
 
 include(joinpath(@__DIR__, "utilities.jl"))
 
@@ -100,5 +101,23 @@ end
 
 test_costs_self_consistent(EP, inputs, genx_setup)
 test_costs_self_consistent(EP_int, inputs_int, genx_setup_int)
+
+# Minimum and maximum capacity requirement slack is costed with the investment decisions, in
+# fixed_cost_breakdown, while the other policy penalties are operational. The case above prices no
+# slack, so check one that uses it, solved as a single model.
+policies_slack_path = joinpath(@__DIR__, "benders", "4_three_zones_w_policies_slack")
+policies_slack_setup = merge(GenX.default_settings(),
+    YAML.load_file(joinpath(policies_slack_path, "settings", "genx_settings.yml")),
+    Dict("Benders" => 0))
+EP_slack, inputs_slack = redirect_stdout(devnull) do
+    optimizer = configure_solver(joinpath(policies_slack_path, "settings"), HiGHS.Optimizer)
+    inputs = load_inputs(policies_slack_setup, policies_slack_path)
+    EP = generate_model(policies_slack_setup, inputs, optimizer)
+    solve_model(EP, policies_slack_setup)
+    return EP, inputs
+end
+@test value(EP_slack[:eTotalCMinCapSlack]) > 0
+@test value(EP_slack[:eTotalCMaxCapSlack]) > 0
+test_costs_self_consistent(EP_slack, inputs_slack, policies_slack_setup)
 
 end # module TestThreeZones

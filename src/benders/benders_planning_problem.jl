@@ -9,8 +9,9 @@ plus the sum of those recourse approximations.  Also constructs the dictionary
 `eAvailableCapacity` (mapping of all new capacity variables) used by
 the Benders algorithm in MacroEnergySolvers.jl.
 
-Raises an error if retrofits or multi-stage planning are enabled, as these are not yet
-compatible with Benders decomposition.
+Raises an error if retrofits or modeling to generate alternatives are enabled, as these are not
+yet compatible with Benders decomposition. In multi-stage runs it builds the planning problem of
+the current stage (`setup["MultiStageSettingsDict"]["CurStage"]`).
 """
 function generate_planning_problem(setup::Dict, inputs::Dict, OPTIMIZER::MOI.OptimizerWithAttributes)
 
@@ -28,8 +29,6 @@ function generate_planning_problem(setup::Dict, inputs::Dict, OPTIMIZER::MOI.Opt
 
 	if !isempty(inputs["RETROFIT_OPTIONS"])
 		error("Benders not yet supported with retrofits")
-	elseif setup["MultiStage"] > 0
-		error("Multistage and Benders are not integrated yet.")
 	elseif setup["ModelingToGenerateAlternatives"] > 0
 		error("MGA and Benders are not integrated yet.") 
 	elseif setup["UCommit"] == 1
@@ -62,33 +61,10 @@ function generate_planning_problem(setup::Dict, inputs::Dict, OPTIMIZER::MOI.Opt
 	# values(EP[:eAvailableCapacity]) to detect/clamp negative capacities (benders/planning.jl).
 	EP[:eAvailableCapacity] = Dict()
 
-	# eTotalCap[y] is an affine expression per resource; keys(cap_exp.terms) are the capacity
-	# variables in it (e.g. vCAP, vRETCAP). Register every variable across all resources.
-	for cap_exp in EP[:eTotalCap]
-		for v in keys(cap_exp.terms)
-			EP[:eAvailableCapacity][length(EP[:eAvailableCapacity]) + 1] = v
-		end
-	end
-	if haskey(EP, :eTotalCap_AllamcycleLOX)
-		for cap_exp in EP[:eTotalCap_AllamcycleLOX]
-			for v in keys(cap_exp.terms)
-				EP[:eAvailableCapacity][length(EP[:eAvailableCapacity]) + 1] = v
-			end
-		end
-	end
-	if haskey(EP, :eTotalCapCharge)
-		for cap_exp in EP[:eTotalCapCharge]
-			for v in keys(cap_exp.terms)
-				EP[:eAvailableCapacity][length(EP[:eAvailableCapacity]) + 1] = v
-			end
-		end
-	end
-	if haskey(EP, :eTotalCapEnergy)
-		for cap_exp in EP[:eTotalCapEnergy]
-			for v in keys(cap_exp.terms)
-				EP[:eAvailableCapacity][length(EP[:eAvailableCapacity]) + 1] = v
-			end
-		end
+	# Register every capacity variable in the total-capacity expressions (e.g. vCAP, vRETCAP).
+	register_capacity_variables!(EP[:eAvailableCapacity], EP[:eTotalCap])
+	for sym in (:eTotalCap_AllamcycleLOX, :eTotalCapCharge, :eTotalCapEnergy)
+		haskey(EP, sym) && register_capacity_variables!(EP[:eAvailableCapacity], EP[sym])
 	end
 
 	# vNEW_TRANS_CAP and vNEW_TRANS_LINES are already a container of variables, so register them directly.
@@ -138,6 +114,25 @@ function set_market_theta_lb!(EP::Model, inputs::Dict, setup::Dict)
 			for m in MZ, t in Tw; init = 0.0)
 		set_lower_bound(EP[:vTHETA][w], min(setup[:ThetaLB], -setup["ObjScale"] * max_revenue))
 	end
+end
+
+@doc raw"""
+	register_capacity_variables!(registry::Dict, capacity)
+
+Add every variable appearing in the total-capacity entries of `capacity` to `registry`, keyed by
+consecutive integers. An entry is usually an affine expression, but for a resource that can be
+neither built nor retired it is a bare variable (multi-stage existing capacity) or a constant,
+which has no variables to register.
+"""
+function register_capacity_variables!(registry::Dict, capacity)
+	for cap_exp in capacity
+		variables = cap_exp isa AbstractVariableRef ? (cap_exp,) :
+					cap_exp isa GenericAffExpr ? keys(cap_exp.terms) : ()
+		for v in variables
+			registry[length(registry) + 1] = v
+		end
+	end
+	return registry
 end
 
 @doc raw"""
