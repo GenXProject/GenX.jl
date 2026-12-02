@@ -43,6 +43,9 @@ const EXAMPLE_CASES = [
     (13, "13_three_zones_w_markets"),
 ]
 
+# Cases that are only run with Gurobi
+const GUROBI_ONLY_CASES = [13]
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -159,7 +162,13 @@ end
 @testset "Benders vs Known Optimum" begin
     for (case_num, case_name) in EXAMPLE_CASES
         @testset "Example $case_num: $case_name" begin
-            run_benders_test(case_num, case_name, _BENDERS_OPTIMIZER)
+            if !_GUROBI_AVAILABLE && case_num in GUROBI_ONLY_CASES
+                @warn "Skipping Benders case $case_name: it needs Gurobi " *
+                      "(HiGHS infeasible subproblems give invalid cuts in MacroEnergySolvers)"
+                @test_skip false
+            else
+                run_benders_test(case_num, case_name, _BENDERS_OPTIMIZER)
+            end
         end
     end
 end
