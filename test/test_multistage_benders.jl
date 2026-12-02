@@ -59,27 +59,40 @@ it runs through `run_genx_case!`. CO2Cap is off: with a cap, the planning proble
 representative period a CO2 budget no dispatch can meet, and the Benders solver then takes the
 infeasible subproblem's objective for an optimality cut.
 """
-function make_multistage_case(dst::AbstractString; benders::Int, myopic::Int = 1)
+function make_multistage_case(dst::AbstractString; benders::Int, myopic::Int = 1,
+    ddp_tol::Float64 = 0.01, conv_tol::Float64 = CONV_TOL, later_cost_factor::Float64 = 1.0)
     src = joinpath(@__DIR__, "multi_stage")
     settings_path = joinpath(dst, "settings")
     mkpath(settings_path)
     mkpath(joinpath(dst, "inputs"))
     for t in 1:3
         cp(joinpath(src, "inputs_p$t"), joinpath(dst, "inputs", "inputs_p$t"))
+        # Wind, solar and battery investment costs from stage 2 on, relative to the input files.
+        if t > 1 && later_cost_factor != 1.0
+            resources = joinpath(dst, "inputs", "inputs_p$t", "resources")
+            for (file, columns) in (("Vre.csv", (:Inv_Cost_per_MWyr,)),
+                ("Storage.csv", (:Inv_Cost_per_MWyr, :Inv_Cost_per_MWhyr)))
+                df = CSV.read(joinpath(resources, file), DataFrame)
+                for c in columns
+                    df[!, c] = df[!, c] .* later_cost_factor
+                end
+                CSV.write(joinpath(resources, file), df)
+            end
+        end
     end
     cp(joinpath(src, "highs_settings.yml"), joinpath(settings_path, "highs_settings.yml"))
     use_single_thread_simplex!(settings_path)
     copy_benders_settings(settings_path)
     benders_settings = joinpath(settings_path, "benders_settings.yml")
     YAML.write_file(benders_settings,
-        merge(YAML.load_file(benders_settings), Dict("ConvTol" => CONV_TOL)))
+        merge(YAML.load_file(benders_settings), Dict("ConvTol" => conv_tol)))
     YAML.write_file(joinpath(settings_path, "genx_settings.yml"),
         Dict("Trans_Loss_Segments" => 1, "OperationalReserves" => 1, "CO2Cap" => 0,
             "StorageLosses" => 1, "ParameterScale" => 1, "UCommit" => 2, "MultiStage" => 1,
             "Benders" => benders, "OverwriteResults" => 1, "TimeDomainReduction" => 0))
     YAML.write_file(joinpath(settings_path, "multi_stage_settings.yml"),
         Dict("NumStages" => 3, "StageLengths" => [10, 10, 10], "DiscountRate" => 0.045,
-            "ConvergenceTolerance" => 0.01, "Myopic" => myopic,
+            "ConvergenceTolerance" => ddp_tol, "Myopic" => myopic,
             "WriteIntermittentOutputs" => 0))
     return dst
 end
@@ -89,7 +102,8 @@ Lay out the single-stage case `src` as a two-stage case with the same inputs in 
 the multi-stage resource and network columns it lacks. `settings` are merged into its
 genx_settings.yml. Returns the inputs folder of each stage.
 """
-function make_two_stage_case(src::AbstractString, dst::AbstractString; settings::Dict = Dict())
+function make_two_stage_case(src::AbstractString, dst::AbstractString; settings::Dict = Dict(),
+    myopic::Int = 1)
     settings_path = joinpath(dst, "settings")
     mkpath(settings_path)
     cp(joinpath(src, "settings", "highs_settings.yml"), joinpath(settings_path, "highs_settings.yml"))
@@ -101,7 +115,7 @@ function make_two_stage_case(src::AbstractString, dst::AbstractString; settings:
     YAML.write_file(joinpath(settings_path, "genx_settings.yml"), genx_settings)
     YAML.write_file(joinpath(settings_path, "multi_stage_settings.yml"),
         Dict("NumStages" => 2, "StageLengths" => [10, 10], "DiscountRate" => 0.045,
-            "ConvergenceTolerance" => 0.01, "Myopic" => 1, "WriteIntermittentOutputs" => 0))
+            "ConvergenceTolerance" => 0.01, "Myopic" => myopic, "WriteIntermittentOutputs" => 0))
 
     resources = String[]
     for f in filter(endswith(".csv"), readdir(joinpath(src, "resources")))
@@ -147,9 +161,9 @@ charge and discharge, with DC discharge limits, and one stand-alone battery to a
 and discharge, so that those components are built too. Not solved with Benders: this case does not
 currently solve correctly under Benders with HiGHS.
 """
-function make_vre_stor_multistage_case(dst::AbstractString)
+function make_vre_stor_multistage_case(dst::AbstractString; myopic::Int = 1)
     src = joinpath(@__DIR__, "benders", "7_three_zones_w_colocated_VRE_storage")
-    for stage in make_two_stage_case(src, dst)
+    for stage in make_two_stage_case(src, dst; myopic)
         vre_stor_csv = joinpath(stage, "resources", "Vre_stor.csv")
         vre_stor = CSV.read(vre_stor_csv, DataFrame)
         asym = findfirst(==("MA_storage_metalair_advanced"), vre_stor.Resource)
@@ -176,9 +190,10 @@ prices, market sales outweigh every operating cost, so every subproblem objectiv
 the lower bound on `vTHETA` set for market sales is the one that holds, in units that include
 `ObjScale`. CO2Cap is off, as in [`make_multistage_case`](@ref).
 """
-function make_market_multistage_case(dst::AbstractString; price_factor::Real = 20)
+function make_market_multistage_case(dst::AbstractString; myopic::Int = 1, price_factor::Real = 20)
     src = joinpath(@__DIR__, "benders", "13_three_zones_w_markets")
-    for stage in make_two_stage_case(src, dst; settings = Dict("CO2Cap" => 0, "ObjScale" => 2))
+    for stage in make_two_stage_case(src, dst; settings = Dict("CO2Cap" => 0, "ObjScale" => 2),
+        myopic)
         prices_csv = joinpath(stage, "system", "Market_price.csv")
         prices = CSV.read(prices_csv, DataFrame)
         for c in names(prices)[2:end]
@@ -653,6 +668,210 @@ end
     end
 end
 
+@testset "Perfect-foresight multi-stage Benders" begin
+    # Perfect foresight has no monolithic solve in GenX, so the reference is dual dynamic
+    # programming run to a tight tolerance. Both bracket the same optimum.
+    #
+    # Wind, solar and batteries get much cheaper from stage 2 on, so that foresight changes the
+    # plan: a myopic run builds them in stage 1, a perfect-foresight run waits. Without that, the
+    # myopic plan is also the perfect-foresight one on this case, and a run that ignored the later
+    # stages would pass.
+    #
+    # The optimum is nearly flat in some capacities: at ConvTol 1e-6, Benders stopped 8 MW of wind
+    # away from it on a variant of this case. Both methods are therefore run tightly here.
+    conv_tol, ddp_tol, cheaper = 1e-8, 1e-6, 0.3
+    mktempdir() do tmp
+        ddp = make_multistage_case(joinpath(tmp, "ddp"); benders = 0, myopic = 0, ddp_tol = ddp_tol,
+            later_cost_factor = cheaper)
+        benders = make_multistage_case(joinpath(tmp, "benders"); benders = 1, myopic = 0,
+            conv_tol = conv_tol, later_cost_factor = cheaper)
+        myopic = make_multistage_case(joinpath(tmp, "myopic"); benders = 0, myopic = 1,
+            later_cost_factor = cheaper)
+        redirect_stdout(devnull) do
+            run_genx_case!(ddp, HiGHS.Optimizer)
+            run_genx_case!(benders, HiGHS.Optimizer)
+            run_genx_case!(myopic, HiGHS.Optimizer)
+        end
+        @test isdir(joinpath(benders, "results_benders"))
+        @test !isdir(joinpath(benders, "results"))
+
+        # Foresight matters on this case.
+        @test maximum(abs.(read_capacity(myopic, 1).EndCap .- read_capacity(ddp, 1).EndCap)) > 100
+
+        # One Benders run for all stages: every stage folder reports it.
+        convergence = read_stage(benders, 1, "benders_convergence.csv")
+        ub, lb = convergence[end, :UB], convergence[end, :LB]
+        @test abs(ub - lb) / abs(lb) <= conv_tol
+        for t in 1:3
+            # isequal: the Status column is empty after the first row.
+            @test isequal(read_stage(benders, t, "benders_convergence.csv"), convergence)
+            @test read_stage(benders, t, "status.csv")[1, :Status] == "OPTIMAL"
+        end
+
+        stats = CSV.read(joinpath(results_folder(ddp), "stats_multi_stage.csv"), DataFrame)
+        ub_ddp, lb_ddp = stats[end, :Upper_Bound], stats[end, :Lower_Bound]
+        @test (ub_ddp - lb_ddp) / lb_ddp <= ddp_tol
+        @test lb <= ub_ddp * (1 + BOUND_RTOL)
+        @test lb_ddp <= ub * (1 + BOUND_RTOL)
+        @test abs(ub - ub_ddp) / ub_ddp <= conv_tol + ddp_tol
+        @test !isfile(joinpath(results_folder(benders), "stats_multi_stage.csv"))
+
+        # The stage costs are discounted on the same basis as the objective, so they add up to the
+        # upper bound, which is in millions of dollars here (ParameterScale: 1).
+        summary_b = CSV.read(joinpath(results_folder(benders), "costs_multi_stage.csv"), DataFrame)
+        summary_d = CSV.read(joinpath(results_folder(ddp), "costs_multi_stage.csv"), DataFrame)
+        horizon_total(s) = sum(s[s.Costs .== "cTotal", "TotalCosts_p$t"][1] for t in 1:3)
+        @test horizon_total(summary_b) ≈ ub * GenX.ModelScalingFactor^2 rtol = 1e-6
+        @test abs(horizon_total(summary_b) - horizon_total(summary_d)) / horizon_total(summary_d) <=
+              conv_tol + ddp_tol
+
+        for t in 1:3
+            capacity_d, capacity_b = read_capacity(ddp, t), read_capacity(benders, t)
+            @test capacity_b.Resource == capacity_d.Resource
+            for column in CAPACITY_COLUMNS
+                @test maximum(abs.(capacity_b[!, column] .- capacity_d[!, column])) <= CAPACITY_ATOL
+            end
+            for file in ("costs.csv", "costs_undiscounted.csv")
+                costs_d, costs_b = read_stage(ddp, t, file), read_stage(benders, t, file)
+                @test costs_b.Costs == costs_d.Costs
+                total(c) = c[c.Costs .== "cTotal", :Total][1]
+                @test abs(total(costs_b) - total(costs_d)) / total(costs_d) <= COST_RTOL
+                rows = costs_b[costs_b.Costs .!= "cTotal", :Total]
+                @test sum(skipmissing(rows)) ≈ total(costs_b) rtol = 1e-9
+            end
+        end
+
+        # The stages form one trajectory.
+        for t in 2:3
+            previous, current = read_capacity(benders, t - 1), read_capacity(benders, t)
+            @test current.StartCap ≈ previous.EndCap atol = 1e-6
+            @test current.StartEnergyCap ≈ previous.EndEnergyCap atol = 1e-6
+            @test current.StartChargeCap ≈ previous.EndChargeCap atol = 1e-6
+        end
+        for file in ("capacities_multi_stage.csv", "capacities_charge_multi_stage.csv",
+            "capacities_energy_multi_stage.csv", "costs_multi_stage.csv",
+            "costs_undiscounted_multi_stage.csv")
+            @test isfile(joinpath(results_folder(benders), file))
+        end
+    end
+end
+
+"""
+Present value of one unit of `eObj` of stage `t` in a perfect-foresight objective: a yearly cost
+paid at the end of each year of the stage, discounted to the start of the horizon. This is the DDP's
+``DF_t \\cdot OPEXMULT_t``, stated here rather than taken from GenX.
+"""
+function present_value_weight(settings_d::Dict, t::Int)
+    r, lengths = settings_d["DiscountRate"], settings_d["StageLengths"]
+    years_before = sum(lengths[1:(t - 1)]; init = 0)
+    return sum(1 / (1 + r)^(years_before + j) for j in 1:lengths[t])
+end
+
+"""
+Run the perfect-foresight case `case` with Benders, as `run_perfect_foresight_multistage_benders`
+does, writing to `outpath`. Fix each monolithic stage to its part of the plan Benders reported,
+starting where the previous stage ended, as in the DDP's forward pass, and solve it. Only the
+dispatch is left to optimize, so the stage objectives, brought to present value, must add up to
+Benders' upper bound, and each stage's output files must match, up to the LP solver's accuracy.
+Returns the subproblem objectives at that plan.
+"""
+function check_perfect_foresight_at_own_plan(case::AbstractString, outpath::AbstractString;
+        conv_tol::Real)
+    setup = read_setup(case)
+    setup[:ConvTol] = conv_tol
+    settings_d = setup["MultiStageSettingsDict"]
+    inputs = load_stage_inputs(case, setup)
+    planning, planning_variables = redirect_stdout(devnull) do
+        GenX.init_multistage_planning_problem(setup, inputs, HiGHS.Optimizer)
+    end
+    subproblems, planning_variables_sub = redirect_stdout(devnull) do
+        GenX.init_benders_subproblems(setup,
+            GenX.separate_inputs_stages_subperiods(inputs, settings_d), planning_variables,
+            HiGHS.Optimizer)
+    end
+    results = with_logger(ConsoleLogger(stderr, Logging.Error)) do
+        GenX.MacroEnergySolvers.benders(planning, subproblems, planning_variables_sub, setup)
+    end
+    subop_sol = GenX.MacroEnergySolvers.solve_subproblems(subproblems, results.planning_sol, true)
+    results = (; results..., subop_sol = subop_sol)
+    # The lower bound stays below the upper bound: a bound on vTHETA that cut off subproblem
+    # objectives would push it above.
+    lb, ub = results.LB_hist[end], results.UB_hist[end]
+    @test lb <= ub + BOUND_RTOL * abs(ub)
+    @test ub - lb <= conv_tol * abs(ub)
+
+    mono = monolithic_stages_setup(case)
+    EP_prev, present_value = nothing, 0.0
+    for t in 1:settings_d["NumStages"]
+        settings_d["CurStage"] = t
+        GenX.activate_stage!(planning, t)
+        benders_out = joinpath(outpath, "benders", "results_p$t")
+        redirect_stdout(devnull) do
+            GenX.write_benders_output(results, benders_out, setup, inputs[t], planning, subproblems;
+                stage = t)
+        end
+
+        EP = solve_at_plan!(build_monolithic_stage(mono, t, EP_prev), results.planning_sol,
+            mono.setup; prefix = GenX.stage_name_prefix(t))
+        # Nothing to compare without a solution.
+        has_values(EP) || break
+        present_value += present_value_weight(settings_d, t) * objective_value(EP)
+        monolithic_out = joinpath(outpath, "monolithic", "results_p$t")
+        write_monolithic_stage(monolithic_out, mono, t, EP)
+        check_same_plan_outputs(benders_out, monolithic_out)
+        EP_prev = EP
+    end
+    GenX.release_subproblems!(subproblems)
+
+    @test abs(setup["ObjScale"] * present_value - ub) <= SAME_PLAN_RTOL * abs(ub)
+    return [subop_sol[k].op_cost for k in sort(collect(keys(subop_sol)))]
+end
+
+@testset "Perfect-foresight multi-stage Benders at its own plan" begin
+    # ConvTol is loose, so the plan need not be the optimum. Later investment is cheaper, so that
+    # foresight shapes the plan, as in the testset above.
+    mktempdir() do tmp
+        case = make_multistage_case(joinpath(tmp, "case"); benders = 1, myopic = 0,
+            later_cost_factor = 0.3)
+        check_perfect_foresight_at_own_plan(case, tmp; conv_tol = 1e-3)
+    end
+end
+
+@testset "Perfect-foresight multi-stage Benders with market sales at its own plan" begin
+    mktempdir() do tmp
+        case = make_market_multistage_case(joinpath(tmp, "case"); myopic = 0)
+
+        # Each vTHETA approximates a subproblem objective in present value and ObjScale units, so its
+        # lower bound for market sales carries both factors.
+        setup = read_setup(case)
+        settings_d = setup["MultiStageSettingsDict"]
+        inputs = load_stage_inputs(case, setup)
+        planning, _ = redirect_stdout(devnull) do
+            GenX.init_multistage_planning_problem(setup, inputs, HiGHS.Optimizer)
+        end
+        k = 0
+        for t in 1:2, w in 1:inputs[t]["REP_PERIOD"]
+            k += 1
+            H = inputs[t]["hours_per_subperiod"]
+            max_revenue = sum(inputs[t]["omega"][h] *
+                              (max(inputs[t]["Market_SellPrices"][m, h], 0.0) * inputs[t]["Mrkt_Max_Sell"][m] +
+                               max(-inputs[t]["Market_BuyPrices"][m, h], 0.0) * inputs[t]["Mrkt_Max_Buy"][m])
+                              for m in inputs[t]["MZ"], h in ((w - 1) * H + 1):(w * H))
+            @test lower_bound(planning[:vTHETA][k]) ≈ min(setup[:ThetaLB],
+                -setup["ObjScale"] * present_value_weight(settings_d, t) * max_revenue)
+        end
+        @test k == length(planning[:vTHETA])
+
+        subproblem_objectives = check_perfect_foresight_at_own_plan(case, tmp; conv_tol = 1e-3)
+        # The case the market bound on vTHETA has to allow for.
+        @test all(<(0), subproblem_objectives)
+        for t in 1:2
+            costs = CSV.read(joinpath(tmp, "benders", "results_p$t", "costs.csv"), DataFrame)
+            @test "cMarketSales" in costs.Costs
+        end
+    end
+end
+
 # The existing-capacity variables, and the constraints that pin them, of make_vre_stor_multistage_case.
 const VRE_STOR_EXISTING_VARIABLES = ["vEXISTINGCAP", "vEXISTINGCAPENERGY", "vEXISTINGCAPCHARGE",
     "vTRANSMAX", "vEXISTINGDCCAP", "vEXISTINGSOLARCAP", "vEXISTINGWINDCAP", "vEXISTINGCAPENERGY_VS",
@@ -736,6 +955,189 @@ end
     end
 end
 
+"""`f` as an affine expression without zero terms, for comparing constraint functions."""
+canonical(f) = (ex = 1.0 * f + 0.0; drop_zeros!(ex); ex)
+
+"""
+Check that each stage of a perfect-foresight planning problem continues from the previous one, for
+every pair the DDP links (`configure_ddp_dicts`):
+- an existing-capacity constraint the DDP links reads `v_t - e_{t-1} == 0`, where `v_t` is the
+  constraint's own stage-t variable and `e_{t-1}` the end-of-stage capacity of stage t-1;
+- one the DDP does not link still refers to stage t alone;
+- each capacity-tracking constraint reads `v_t[y,p] - v_{t-1}[y,p] == 0`.
+Return the number of links found for each constraint.
+"""
+function check_stage_links(planning::Model, setup::Dict, inputs::Dict)
+    stages = planning.ext[:benders_stage_objects]
+    start_cap_d, cap_track_d = GenX.configure_ddp_dicts(setup, inputs[1])
+    links = Dict{Symbol, Int}()
+    for t in 2:length(stages)
+        cur, prev = stages[t], stages[t - 1]
+        own(v) = startswith(name(v), GenX.stage_name_prefix(t))
+        linked_resources = union(inputs[t]["RET_CAP"], inputs[t]["NEW_CAP"])
+        for (e, c) in start_cap_d, k in keys(cur[c])
+            con = constraint_object(cur[c][k])
+            f = canonical(con.func)
+            if links_previous_stage(c, k, linked_resources)
+                v = only(filter(own, collect(keys(f.terms))))
+                @test isequal_canonical(f, canonical(v - prev[e][k]))
+                @test con.set.value ≈ 0 atol = 1e-12
+                links[c] = get(links, c, 0) + 1
+            else
+                @test all(own, keys(f.terms))
+            end
+        end
+        for (v, c) in cap_track_d
+            rv, rc = Symbol("vRET", string(v)[2:end]), Symbol("cRet", string(c)[2:end])
+            for (tv, tc) in ((v, c), (rv, rc)), k in keys(cur[tc])
+                y, p = k[1], k[2]
+                con = constraint_object(cur[tc][y, p])
+                @test isequal_canonical(canonical(con.func), canonical(cur[tv][y, p] - prev[tv][y, p]))
+                @test con.set.value ≈ 0 atol = 1e-12
+                links[tc] = get(links, tc, 0) + 1
+            end
+        end
+    end
+    return links
+end
+
+@testset "Perfect-foresight Benders planning problem" begin
+    mktempdir() do tmp
+        case = make_multistage_case(joinpath(tmp, "case"); benders = 1, myopic = 0)
+        setup = read_setup(case)
+        # ObjScale scales every stage's costs, in the planning problem and in the subproblems, but
+        # not vTHETA, which already approximates a scaled subproblem objective. With ObjScale = 1
+        # the checks below could not tell the two apart.
+        setup["ObjScale"] = 2.0
+        settings_d = setup["MultiStageSettingsDict"]
+        inputs = load_stage_inputs(case, setup)
+        num_stages = settings_d["NumStages"]
+        planning, planning_variables = redirect_stdout(devnull) do
+            GenX.init_multistage_planning_problem(setup, inputs, HiGHS.Optimizer)
+        end
+        stages = planning.ext[:benders_stage_objects]
+        factor(t) = GenX.stage_objective_factor(settings_d, inputs[t], t)
+
+        # Every planning variable belongs to one stage, and says which by its name.
+        @test length(stages) == num_stages
+        @test all(n -> occursin(r"^p[1-3]_.", n), planning_variables)
+        @test allunique(planning_variables)
+        @test !haskey(planning, :eTotalCap)
+
+        # One vTHETA per subproblem of every stage, with coefficient 1.
+        thetas = planning[:vTHETA]
+        @test length(thetas) == sum(inputs[t]["REP_PERIOD"] for t in 1:num_stages)
+        objective = objective_function(planning)
+        @test all(coefficient(objective, th) == 1 for th in thetas)
+
+        # Each stage's costs are brought to present value, as in the DDP objective.
+        @test factor(1) == inputs[1]["OPEXMULT"]
+        @test factor(2) < factor(1)
+        for t in 1:num_stages
+            obj_t = stages[t][:eObj]
+            v = first(keys(obj_t.terms))
+            @test coefficient(objective, v) ≈ setup["ObjScale"] * factor(t) * obj_t.terms[v]
+        end
+
+        # Stage t starts from the end-of-stage capacity of stage t-1, and its capacity tracking
+        # continues that of stage t-1, as in the DDP.
+        links = check_stage_links(planning, setup, inputs)
+        for c in (:cExistingCap, :cExistingCapEnergy, :cCapTrack, :cRetCapTrack)
+            @test get(links, c, 0) > 0
+        end
+
+        # The output writers read one stage at a time under the usual names.
+        GenX.activate_stage!(planning, 2)
+        @test planning[:eTotalCap] === stages[2][:eTotalCap]
+        GenX.activate_stage!(planning, 3)
+        @test planning[:eTotalCap] === stages[3][:eTotalCap]
+        @test haskey(planning, :vTHETA) && haskey(planning, :eAvailableCapacity)
+
+        # Subproblems: one per representative period of every stage, each linked to its own
+        # stage's planning variables and discounted by its stage's factor.
+        subproblems, linking = redirect_stdout(devnull) do
+            GenX.init_benders_subproblems(setup,
+                GenX.separate_inputs_stages_subperiods(inputs, settings_d), planning_variables,
+                HiGHS.Optimizer)
+        end
+        @test length(subproblems) == length(thetas)
+        @test [sp[:subproblem_index] for sp in subproblems] == 1:length(thetas)
+        for sp in subproblems
+            t = sp[:stage]
+            @test sp[:subperiod] in 1:inputs[t]["REP_PERIOD"]
+            names_sub = linking[sp[:subproblem_index]]
+            @test !isempty(names_sub)
+            @test all(startswith(GenX.stage_name_prefix(t)), names_sub)
+            @test issubset(names_sub, planning_variables)
+            existing = filter(n -> occursin("vEXISTING", n), name.(all_variables(sp[:model])))
+            @test !isempty(existing) && issubset(existing, names_sub)
+
+            obj_sp = objective_function(sp[:model])
+            ops = filter(v -> !(name(v) in names_sub), collect(keys(sp[:model][:eObj].terms)))
+            v = first(ops)
+            @test coefficient(obj_sp, v) ≈ setup["ObjScale"] * factor(t) * sp[:model][:eObj].terms[v]
+        end
+    end
+end
+
+"""Make every resource of the VRE-STOR case in `resources` one that can be neither built nor retired."""
+function freeze_resources!(resources::AbstractString)
+    for file in ("Thermal.csv", "Storage.csv", "Vre.csv", "Vre_stor.csv")
+        path = joinpath(resources, file)
+        df = CSV.read(path, DataFrame)
+        df[!, :New_Build] .= 0
+        df[!, :Can_Retire] .= 0
+        CSV.write(path, df)
+    end
+end
+
+@testset "Perfect-foresight Benders links: co-located VRE-STOR and transmission" begin
+    mktempdir() do tmp
+        case = make_vre_stor_multistage_case(joinpath(tmp, "vre_stor"); myopic = 0)
+        setup = read_setup(case)
+        inputs = load_stage_inputs(case, setup)
+        planning, planning_variables = redirect_stdout(devnull) do
+            GenX.init_multistage_planning_problem(setup, inputs, HiGHS.Optimizer)
+        end
+
+        links = check_stage_links(planning, setup, inputs)
+        for c in [VRE_STOR_EXISTING_CONSTRAINTS; :cCapTrack; :cRetCapTrack]
+            @test get(links, c, 0) > 0
+        end
+
+        # Lines are linked whatever the resources can do. Here every line shares its index with a
+        # resource that can be built, so also check a case where none can be built or retired.
+        frozen = make_vre_stor_multistage_case(joinpath(tmp, "frozen"); myopic = 0)
+        for t in 1:2
+            freeze_resources!(joinpath(frozen, "inputs", "inputs_p$t", "resources"))
+        end
+        setup_f = read_setup(frozen)
+        inputs_f = load_stage_inputs(frozen, setup_f)
+        @test all(isempty(union(inputs_f[t]["RET_CAP"], inputs_f[t]["NEW_CAP"])) for t in 1:2)
+        planning_f, _ = redirect_stdout(devnull) do
+            GenX.init_multistage_planning_problem(setup_f, inputs_f, HiGHS.Optimizer)
+        end
+        links_f = check_stage_links(planning_f, setup_f, inputs_f)
+        @test get(links_f, :cExistingTransCap, 0) == inputs_f[2]["L"]
+
+        # Every existing-capacity and network-expansion variable of a subproblem is linked to its
+        # own stage's planning variable.
+        subproblems, linking = redirect_stdout(devnull) do
+            GenX.init_benders_subproblems(setup,
+                GenX.separate_inputs_stages_subperiods(inputs, setup["MultiStageSettingsDict"]),
+                planning_variables, HiGHS.Optimizer)
+        end
+        @test sort(unique(sp[:stage] for sp in subproblems)) == [1, 2]
+        for sp in subproblems
+            names_sub = linking[sp[:subproblem_index]]
+            @test all(startswith(GenX.stage_name_prefix(sp[:stage])), names_sub)
+            capacity = filter(n -> occursin(r"v(EXISTING|TRANSMAX|NEW_TRANS)", n),
+                name.(all_variables(sp[:model])))
+            @test !isempty(capacity) && issubset(capacity, names_sub)
+        end
+    end
+end
+
 """Make the first thermal resource in `resources` one that can be neither built nor retired."""
 function fix_first_thermal!(resources::AbstractString)
     thermal_csv = joinpath(resources, "Thermal.csv")
@@ -778,11 +1180,6 @@ end
 
 @testset "Multi-stage Benders settings guards" begin
     mktempdir() do tmp
-        foresight = make_multistage_case(joinpath(tmp, "foresight"); benders = 1, myopic = 0)
-        @test_throws r"not yet available for perfect-foresight" redirect_stdout(devnull) do
-            run_genx_case!(foresight, HiGHS.Optimizer)
-        end
-
         staged = make_multistage_case(joinpath(tmp, "staged"); benders = 1)
         benders_settings = joinpath(staged, "settings", "benders_settings.yml")
         settings = YAML.load_file(benders_settings)
@@ -804,8 +1201,10 @@ end
 
     # A stage that never found a feasible plan has nothing to carry forward.
     @test GenX.assert_benders_stage_has_plan([Inf, 3820.3], 1) === nothing
-    @test_throws ErrorException GenX.assert_benders_stage_has_plan([Inf, Inf], 3)
+    @test_throws r"no feasible plan at stage 3" GenX.assert_benders_stage_has_plan([Inf, Inf], 3)
     @test_throws ErrorException GenX.assert_benders_stage_has_plan(Float64[], 1)
+    # A perfect-foresight run solves every stage at once.
+    @test_throws r"no feasible plan before stopping" GenX.assert_benders_stage_has_plan([Inf], nothing)
 
     setup = Dict{Any, Any}(:ConvTol => conv_tol, :MaxCpuTime => 1000, :MaxIter => 50)
     status_for(gap) = mktempdir() do tmp

@@ -6,9 +6,11 @@ Build and return a single Benders operational (subproblem) JuMP model for one
 representative period.
 
 Calls `operation_model!` to add all operational variables and constraints, then sets
-the objective to minimize operational cost scaled by `setup["ObjScale"]`.  The
-planning/linking variables are left free at this stage; bounds and objective
-coefficients are removed in `init_subproblem`.
+the objective to minimize operational cost scaled by `setup["ObjScale"]`, and by
+`inputs["BendersObjFactor"]` when present: in a perfect-foresight multi-stage run that is the
+stage's discount factor times its operating-cost multiplier, so that every subproblem's cost is
+on the planning problem's present-value basis.  The planning/linking variables are left free at
+this stage; bounds and objective coefficients are removed in `init_subproblem`.
 """
 function generate_operation_subproblem(setup::Dict, inputs::Dict, OPTIMIZER::MOI.OptimizerWithAttributes)
     ## Start pre-solve timer
@@ -25,7 +27,7 @@ function generate_operation_subproblem(setup::Dict, inputs::Dict, OPTIMIZER::MOI
     operation_model!(EP,setup,inputs)
 
     ## Define the objective function
-    @objective(EP, Min, setup["ObjScale"]*EP[:eObj])
+    @objective(EP, Min, setup["ObjScale"] * get(inputs, "BendersObjFactor", 1.0) * EP[:eObj])
 
     ## Record pre-solver time
     presolver_time = time() - presolver_start_time
@@ -43,13 +45,28 @@ for every variable whose name appears in `planning_variables`.  This makes those
 variables pure parameters (fixed by the master each iteration) rather than degrees of
 freedom of the subproblem.  Returns the modified model and the subset of
 `planning_variables` that are actually present in this subproblem.
+
+When the planning problem holds several stages, its variable names carry a stage prefix
+(`inputs["BendersNamePrefix"]`, e.g. `p2_`). A subproblem variable links when its name with that
+prefix is a planning variable, and is renamed to the prefixed name so that the two match.
 """
 function init_subproblem(setup::Dict, inputs::Dict, OPTIMIZER::MOI.OptimizerWithAttributes,planning_variables::Vector{String})
     EP = generate_operation_subproblem(setup, inputs, OPTIMIZER)
 
     set_silent(EP)
 
-    planning_variables_sub = intersect(name.(all_variables(EP)),planning_variables);
+    prefix = get(inputs, "BendersNamePrefix", "")
+    planning_names = Set(planning_variables)
+    planning_variables_sub = String[]
+    for v in all_variables(EP)
+        # An unnamed variable cannot be matched by name.
+        isempty(name(v)) && continue
+        linked_name = prefix * name(v)
+        if linked_name in planning_names
+            isempty(prefix) || set_name(v, linked_name)
+            push!(planning_variables_sub, linked_name)
+        end
+    end
 
 	for sv in planning_variables_sub
 		if has_lower_bound(variable_by_name(EP,sv))
@@ -71,8 +88,9 @@ Initialize a set of Benders subproblems in-place on a single worker.
 
 Iterates over `inputs_local` (one entry per representative subperiod assigned to this
 worker), calls `init_subproblem` for each, and stores the resulting JuMP model,
-linking variable names, and subperiod index into the corresponding entry of
-`subproblems_local`.  Mutates `subproblems_local` directly; returns nothing.
+linking variable names, subproblem index and subperiod into the corresponding entry of
+`subproblems_local` (and the stage, in a perfect-foresight multi-stage run).  Mutates
+`subproblems_local` directly; returns nothing.
 """
 function init_local_subproblems!(setup::Dict,inputs_local::Vector{Dict{Any,Any}},subproblems_local::Vector{Dict{Any,Any}},planning_variables::Vector{String},OPTIMIZER::MOI.OptimizerWithAttributes)
 
@@ -82,7 +100,11 @@ function init_local_subproblems!(setup::Dict,inputs_local::Vector{Dict{Any,Any}}
 		EP, planning_variables_sub = init_subproblem(setup,inputs_local[i],OPTIMIZER,planning_variables);
         subproblems_local[i][:model] = EP;
         subproblems_local[i][:linking_variables_sub] = planning_variables_sub
-        subproblems_local[i][:subproblem_index] = inputs_local[i]["SubPeriod"];
+        # The subproblem index numbers subproblems across all stages in a perfect-foresight
+        # multi-stage run; the subperiod is the representative period within its stage.
+        subproblems_local[i][:subproblem_index] = get(inputs_local[i], "SubproblemIndex", inputs_local[i]["SubPeriod"])
+        subproblems_local[i][:subperiod] = inputs_local[i]["SubPeriod"]
+        haskey(inputs_local[i], "Stage") && (subproblems_local[i][:stage] = inputs_local[i]["Stage"])
     end
 end
 
@@ -99,7 +121,7 @@ spawns OpenMP threads that interfere with Julia's cooperative task scheduler.
 Returns `(subproblems, planning_variables_sub)` with the same semantics as
 `init_dist_subproblems`: `subproblems` is a `Vector{Dict}` accepted by the
 `solve_subproblems(::Vector{Dict}, ...)` method in `MacroEnergySolvers`, and
-`planning_variables_sub` is a `Dict` mapping subperiod index to its linking variable names.
+`planning_variables_sub` is a `Dict` mapping subproblem index to its linking variable names.
 """
 function init_sequential_subproblems(setup::Dict, inputs_decomp::Dict, planning_variables::Vector{String}, optimizer::Any)
 
@@ -132,7 +154,7 @@ worker with only that worker's slice of `inputs_decomp` (avoiding serialisation 
 full dataset to every worker).  After initialisation, collects the per-subperiod
 linking variable names into a merged `Dict` and returns
 `(subproblems_all, planning_variables_sub)` where `planning_variables_sub` maps
-subperiod index to the linking variable names present in that subproblem.
+subproblem index to the linking variable names present in that subproblem.
 """
 function init_dist_subproblems(setup::Dict, inputs_decomp::Dict, planning_variables::Vector{String}, optimizer::Any)
 
@@ -266,7 +288,7 @@ end
 @doc raw"""
 	get_local_planning_variables(subproblems_local)
 
-Return a `Dict` mapping each subperiod index to its linking variable name vector.
+Return a `Dict` mapping each subproblem index to its linking variable name vector.
 
 Iterates over the local subproblem entries on a worker and collects the
 `:linking_variables_sub` field stored by `init_local_subproblems!`, keyed by
