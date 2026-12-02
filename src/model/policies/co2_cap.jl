@@ -70,7 +70,6 @@ function co2_cap!(EP::Model, inputs::Dict, setup::Dict)
 
     SEG = inputs["SEG"]  # Number of lines
     T = inputs["T"]     # Number of time steps (hours)
-    Z = inputs["Z"]
     ### Variable ###
     # if input files are present, add CO2 cap slack variables
     if haskey(inputs, "dfCO2Cap_slack")

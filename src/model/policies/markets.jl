@@ -211,8 +211,8 @@ function markets!(EP::AbstractModel, inputs::Dict, setup::Dict)
     MarketBuy  = inputs["Market_BuyPrices"]
     MarketSell = inputs["Market_SellPrices"]
 
-     @expression(EP, eCMarketBuy[m in MZ],
-        sum(MarketBuy[m,t]  * vMBUY[m,t]  * w[t] for t in 1:T))
+    @expression(EP, eCMarketBuy[m in MZ],
+        sum(MarketBuy[m,t] * vMBUY[m,t] * w[t] for t in 1:T))
         
     @expression(EP, eCMarketSell[m in MZ],
         -1*sum(MarketSell[m,t] * vMSELL[m,t] * w[t] for t in 1:T))

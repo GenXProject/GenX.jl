@@ -186,7 +186,7 @@ function hydro_res!(EP::Model, inputs::Dict, setup::Dict)
         sum(EP[:vP][y, t] for y in HYDRO_RES_BY_ZONE[z]))
     add_similar_to_expression!(EP[:eGenerationByZone], eGenerationByHydroRes)
 
-     # Add generation to total genenration by zone
+    # Add generation to total generation by zone
     add_similar_to_expression!(EP[:eMaxMarketExportByZone], eGenerationByHydroRes)
 end
 
