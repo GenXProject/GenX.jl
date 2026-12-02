@@ -112,6 +112,10 @@ function write_benders_output(benders_results::NamedTuple, outpath::AbstractStri
 		write_power_balance_benders(outpath, inputs, setup, benders_bundle)
 	end
 
+	if setup["Markets"] == 1
+		write_market(outpath, inputs, setup, benders_bundle.market_buy, benders_bundle.market_sell)
+	end
+
 	if get(output_settings_d, "WriteEmissions", true)
 		write_emissions_benders(outpath, inputs, setup, benders_bundle.emissions_zone)
 	end
@@ -613,6 +617,10 @@ function write_power_balance_benders(path::AbstractString, inputs::Dict, setup::
 	if !isempty(FUSION)
 		push!(Com_list, "Fusion_parasitic_power")
 	end
+	if setup["Markets"] == 1
+		push!(Com_list, "Market_Buy")
+		push!(Com_list, "Market_Sell")
+	end
 
 	Lcomp = length(Com_list)
 	dfPowerBalance = DataFrame(BalanceComponent = repeat(Com_list, outer = Z),
@@ -678,6 +686,12 @@ function write_power_balance_benders(path::AbstractString, inputs::Dict, setup::
 				idx += 2
 			end
 			powerbalance[(z - 1) * Lcomp + idx, :] = -sum(benders_bundle.fusion_parasitic[FUSION_ZONE, :], dims = 1)
+		end
+
+		# Market rows are the last two; purchases are supply, sales are consumption
+		if setup["Markets"] == 1
+			powerbalance[(z - 1) * Lcomp + Lcomp - 1, :] = benders_bundle.market_buy[z, :]
+			powerbalance[(z - 1) * Lcomp + Lcomp, :] = (-1) * benders_bundle.market_sell[z, :]
 		end
 	end
 
@@ -1279,6 +1293,36 @@ function _subproblem_zonal_operational_costs(EP::Model, inputs::Dict, setup::Dic
 end
 
 @doc raw"""
+	_subproblem_market_outputs(EP, inputs, setup, local_T)
+
+Return the market purchases and sales of one subproblem and their per-zone costs (raw model units).
+
+- `buy`, `sell` — `(Z × local_T)` matrices of `vMBUY` and `vMSELL`; zero for zones without a market.
+- `buy_cost`, `sell_cost` — per-zone `eCMarketBuy` and `eCMarketSell`; `sell_cost` is negative
+  (revenue), as in the objective.
+
+All entries are zero when markets are not modeled.
+"""
+function _subproblem_market_outputs(EP::Model, inputs::Dict, setup::Dict, local_T::Int)
+	Z = inputs["Z"]
+	buy = zeros(Z, local_T)
+	sell = zeros(Z, local_T)
+	buy_cost = zeros(Z)
+	sell_cost = zeros(Z)
+
+	if setup["Markets"] == 1
+		for m in inputs["MZ"]
+			buy[m, :] = value.(EP[:vMBUY][m, :])
+			sell[m, :] = value.(EP[:vMSELL][m, :])
+			buy_cost[m] = value(EP[:eCMarketBuy][m])
+			sell_cost[m] = value(EP[:eCMarketSell][m])
+		end
+	end
+
+	return (buy = buy, sell = sell, buy_cost = buy_cost, sell_cost = sell_cost)
+end
+
+@doc raw"""
 	collect_benders_output_bundle(inputs, setup, subproblems)
 
 Collect all operational output arrays from solved subproblems into a single `NamedTuple`.
@@ -1333,6 +1377,10 @@ function collect_distributed_output_bundle(inputs::Dict, setup::Dict, subproblem
 	var_om_cost_zone_chunks = [b.var_om_cost_zone for b in bundles]
 	nse_cost_zone_chunks = [b.nse_cost_zone for b in bundles]
 	start_om_cost_zone_chunks = [b.start_om_cost_zone for b in bundles]
+	market_buy_chunks = [b.market_buy for b in bundles]
+	market_sell_chunks = [b.market_sell for b in bundles]
+	market_buy_cost_zone_chunks = [b.market_buy_cost_zone for b in bundles]
+	market_sell_cost_zone_chunks = [b.market_sell_cost_zone for b in bundles]
 	fuel_ts_chunks = [b.fuel_ts for b in bundles]
 	fuel_total_chunks = [b.fuel_total for b in bundles]
 	multi_fuel_generation_chunks = [b.multi_fuel_generation for b in bundles]
@@ -1380,6 +1428,10 @@ function collect_distributed_output_bundle(inputs::Dict, setup::Dict, subproblem
 		var_om_cost_zone = reduce(+, var_om_cost_zone_chunks; init=zeros(inputs["Z"])),
 		nse_cost_zone = reduce(+, nse_cost_zone_chunks; init=zeros(inputs["Z"])),
 		start_om_cost_zone = reduce(+, start_om_cost_zone_chunks; init=zeros(inputs["Z"])),
+		market_buy = reduce(hcat, market_buy_chunks; init=zeros(inputs["Z"], 0)),
+		market_sell = reduce(hcat, market_sell_chunks; init=zeros(inputs["Z"], 0)),
+		market_buy_cost_zone = reduce(+, market_buy_cost_zone_chunks; init=zeros(inputs["Z"])),
+		market_sell_cost_zone = reduce(+, market_sell_cost_zone_chunks; init=zeros(inputs["Z"])),
 		fuel_ts = reduce(hcat, fuel_ts_chunks; init=zeros(inputs["G"], 0)),
 		fuel_total = reduce(+, fuel_total_chunks; init=zeros(length(inputs["fuels"]))),
 		multi_fuel_generation = reduce(+, multi_fuel_generation_chunks; init=zeros(length(inputs["HAS_FUEL"]), get(inputs, "MAX_NUM_FUELS", 0))),
@@ -1511,6 +1563,10 @@ function get_local_output_bundle(inputs::Dict, setup::Dict, subproblems_local::V
 	var_om_cost_zone_subprob = Vector{Vector{Float64}}(undef, n_local_subprob)
 	nse_cost_zone_subprob = Vector{Vector{Float64}}(undef, n_local_subprob)
 	start_om_cost_zone_subprob = Vector{Vector{Float64}}(undef, n_local_subprob)
+	market_buy_subprob = Vector{Matrix}(undef, n_local_subprob)
+	market_sell_subprob = Vector{Matrix}(undef, n_local_subprob)
+	market_buy_cost_zone_subprob = Vector{Vector{Float64}}(undef, n_local_subprob)
+	market_sell_cost_zone_subprob = Vector{Vector{Float64}}(undef, n_local_subprob)
 	fuel_ts_subprob = Vector{Matrix}(undef, n_local_subprob)
 	fuel_total_subprob = Vector{Vector{Float64}}(undef, n_local_subprob)
 	multi_fuel_generation_subprob = Vector{Matrix}(undef, n_local_subprob)
@@ -1572,7 +1628,9 @@ function get_local_output_bundle(inputs::Dict, setup::Dict, subproblems_local::V
 		nse_subprob[s] = zeros(SEG * Z, local_T)
 		flow_subprob[s] = haskey(EP, :vFLOW) ? _as_time_matrix(value.(EP[:vFLOW]), L, local_T, "vFLOW") : zeros(L, local_T)
 		tloss_subprob[s] = zeros(L, local_T)
-		emissions_zone_subprob[s] = haskey(EP, :eEmissionsByZone) ? _as_time_matrix(value.(EP[:eEmissionsByZone]), Z, local_T, "eEmissionsByZone") : zeros(Z, local_T)
+		# eTotalEmissionsByZone adds market purchase emissions to eEmissionsByZone
+		emissions_zone_subprob[s] = haskey(EP, :eTotalEmissionsByZone) ? _as_time_matrix(value.(EP[:eTotalEmissionsByZone]), Z, local_T, "eTotalEmissionsByZone") :
+			haskey(EP, :eEmissionsByZone) ? _as_time_matrix(value.(EP[:eEmissionsByZone]), Z, local_T, "eEmissionsByZone") : zeros(Z, local_T)
 		fuel_cost_out_subprob[s] = haskey(EP, :ePlantCFuelOut) ? value.(EP[:ePlantCFuelOut]) : zeros(G)
 		fuel_cost_start_subprob[s] = haskey(EP, :ePlantCFuelStart) ? value.(EP[:ePlantCFuelStart]) : zeros(G)
 		# Per-zone operational costs (raw model units; scaled in the cost writer). Mirrors how the
@@ -1581,6 +1639,11 @@ function get_local_output_bundle(inputs::Dict, setup::Dict, subproblems_local::V
 		var_om_cost_zone_subprob[s] = zonal_op_costs.cvar
 		nse_cost_zone_subprob[s] = zonal_op_costs.cnse
 		start_om_cost_zone_subprob[s] = zonal_op_costs.cstart
+		market_out = _subproblem_market_outputs(EP, inputs, setup, local_T)
+		market_buy_subprob[s] = market_out.buy
+		market_sell_subprob[s] = market_out.sell
+		market_buy_cost_zone_subprob[s] = market_out.buy_cost
+		market_sell_cost_zone_subprob[s] = market_out.sell_cost
 		if haskey(EP, :ePlantFuel_generation) && haskey(EP, :ePlantFuel_start)
 			fuel_ts_subprob[s] = _as_time_matrix(value.(EP[:ePlantFuel_generation] + EP[:ePlantFuel_start]), G, local_T, "plant fuel time series")
 		else
@@ -1809,6 +1872,10 @@ function get_local_output_bundle(inputs::Dict, setup::Dict, subproblems_local::V
 	var_om_cost_zone = reduce(+, var_om_cost_zone_subprob; init=zeros(Z))
 	nse_cost_zone = reduce(+, nse_cost_zone_subprob; init=zeros(Z))
 	start_om_cost_zone = reduce(+, start_om_cost_zone_subprob; init=zeros(Z))
+	market_buy = reduce(hcat, market_buy_subprob)
+	market_sell = reduce(hcat, market_sell_subprob)
+	market_buy_cost_zone = reduce(+, market_buy_cost_zone_subprob; init=zeros(Z))
+	market_sell_cost_zone = reduce(+, market_sell_cost_zone_subprob; init=zeros(Z))
 	fuel_total = reduce(+, fuel_total_subprob; init=zeros(FUEL_COUNT))
 	multi_fuel_generation = reduce(+, multi_fuel_generation_subprob; init=zeros(length(HAS_FUEL), MAX_NUM_FUELS))
 	multi_fuel_start = reduce(+, multi_fuel_start_subprob; init=zeros(length(HAS_FUEL), MAX_NUM_FUELS))
@@ -1857,6 +1924,10 @@ function get_local_output_bundle(inputs::Dict, setup::Dict, subproblems_local::V
 		var_om_cost_zone = var_om_cost_zone,
 		nse_cost_zone = nse_cost_zone,
 		start_om_cost_zone = start_om_cost_zone,
+		market_buy = market_buy,
+		market_sell = market_sell,
+		market_buy_cost_zone = market_buy_cost_zone,
+		market_sell_cost_zone = market_sell_cost_zone,
 		fuel_ts = fuel_ts_subprob,
 		fuel_total = fuel_total,
 		multi_fuel_generation = multi_fuel_generation,

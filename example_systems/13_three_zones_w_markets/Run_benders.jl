@@ -1,5 +1,5 @@
 ###############################################################################
-# Run Example 1 (Three Zones) using Benders decomposition.
+# Run the three-zone markets example using Benders decomposition.
 # Uses Gurobi if available, otherwise falls back to HiGHS.
 ###############################################################################
 

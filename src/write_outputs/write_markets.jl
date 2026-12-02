@@ -18,7 +18,25 @@ each time step; a negative value means the system is a net seller to the market.
 """
 function write_market(path::AbstractString, inputs::Dict, setup::Dict, EP::AbstractModel)
     Z = inputs["Z"]
-    MZ = inputs["MZ"]
+    T = inputs["T"]
+    buy, sell = zeros(Float64, Z, T), zeros(Float64, Z, T)
+    for m in inputs["MZ"]
+        buy[m, :] = value.(EP[:vMBUY][m, :])
+        sell[m, :] = value.(EP[:vMSELL][m, :])
+    end
+    write_market(path, inputs, setup, buy, sell)
+end
+
+@doc raw"""
+    write_market(path::AbstractString, inputs::Dict, setup::Dict, buy::AbstractMatrix, sell::AbstractMatrix)
+
+Write `market.csv` from the market purchases `buy` and sales `sell`, each a ``Z \times T`` matrix
+in model units (zeros for zones without a market). Used directly by the Benders output writer,
+which assembles these matrices from the subproblems.
+"""
+function write_market(path::AbstractString, inputs::Dict, setup::Dict,
+        buy::AbstractMatrix, sell::AbstractMatrix)
+    Z = inputs["Z"]
     T = inputs["T"]
     w = inputs["omega"]
     scale_factor = setup["ParameterScale"] == 1 ? ModelScalingFactor : 1
@@ -36,15 +54,8 @@ function write_market(path::AbstractString, inputs::Dict, setup::Dict, EP::Abstr
         AnnualSum = Vector{Union{Missing, Float64}}(undef, 2Z)
     )
 
-    # --- 3. Initialize markets matrix for all zones (2Z x T) ---
-    markets = zeros(Float64, 2 * Z, T)
-
-    # Fill only for active market zones
-    for m in MZ
-        markets[m, :] = value.(EP[:vMBUY][m, :])
-        markets[Z + m, :] = value.(EP[:vMSELL][m, :])
-    end
-    
+    # --- 3. Markets matrix for all zones (2Z x T): purchases, then sales ---
+    markets = vcat(Matrix{Float64}(buy), Matrix{Float64}(sell))
 
     # --- 4. Apply scaling & Compute annual sum (weighted by w) ---
     markets .*= scale_factor
