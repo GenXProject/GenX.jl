@@ -2,7 +2,7 @@
 
 A one-year example with hourly resolution, containing three zones representing Massachusetts (MA, zone 1), Connecticut (CT, zone 2), and Maine (ME, zone 3). The resources include natural gas, solar PV, onshore wind, and lithium-ion battery storage. The zones are connected by the transmission lines MA to CT and MA to ME, defined in `Network.csv`.
 
-Only Massachusetts (zone 1) is connected to an external market, with import and export limits of 5,000 MW each, set in `Zones_markets.csv`. Connecticut and Maine have `Market = 0` and can reach the market only through Massachusetts over the transmission network. Buy and sell decisions depend on the hourly market prices in `Market_price.csv`.
+Only Massachusetts (zone 1) is connected to an external market, with import and export limits of 5,000 MW each, set in `Zones_markets.csv`. Connecticut and Maine have `Market = 0`. They can sell to the market through Massachusetts over the transmission network, but they cannot buy from it: what Massachusetts buys can serve only its own demand and storage charging, not be passed on to the other zones. Buy and sell decisions depend on the hourly market prices in `Market_price.csv`.
 
 Because the network is modeled, electricity Massachusetts imports from Connecticut and Maine counts toward its market sales limit, net of transmission losses. Massachusetts can therefore sell to the market more than its own generation.
 

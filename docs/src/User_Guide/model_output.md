@@ -46,6 +46,8 @@ Reports optimal objective function value and contribution of each term by zone.
 | cNetworkExp |Total cost of network expansion |USD |
 | cEmissionsRevenue |Total and zonal emissions revenue |USD |
 | cEmissionsCost |Total an zonal emissions cost |USD |
+| cMarketPurchase |Total annual cost of electricity bought from the external market (`Markets: 1`) |USD |
+| cMarketSales |Total annual revenue from electricity sold to the external market, as a negative cost (`Markets: 1`) |USD |
 
 For every row that can be attributed to a resource, the zone columns sum to the
 `Total` column, and `cTotal` is the sum of its component rows.
@@ -218,6 +220,10 @@ This file includes the renewable/clean credit revenue earned by each generator l
 ### 2.8 SubsidyRevenue.csv
 
 This file includes subsidy revenue earned if a generator specified Min\_Cap is provided in the input file. GenX will print this file only the shadow price can be obtained form the solver. Do not confuse this with the Minimum Capacity Carveout constraint, which is for a subset of generators, and a separate revenue term will be calculated in other files. The unit is USD.
+
+### 2.9 market.csv
+
+GenX writes this file when `Markets: 1`. It reports the electricity each zone buys from (`Market_Buy_z`) and sells to (`Market_Sell_z`) the external market in each time step, in MW, with the weighted annual sum in MWh in the `AnnualSum` row. Zones without a market report zeros. `Net_Purchase` is the system-wide total purchases minus total sales; a negative value means the system is a net seller. With `OutputFullTimeSeries: 1` and time domain reduction, the full time series is also written. The purchases and sales also appear as `Market_Buy` and `Market_Sell` rows in `power_balance.csv`, and their costs as `cMarketPurchase` and `cMarketSales` in `costs.csv`.
 
 ## 3. Resources-specific outputs
 

@@ -20,7 +20,7 @@ All input files are in CSV format. Running the GenX model requires a minimum of 
 </ol>
 ```
  
-Additionally, the user may need to specify eight more **settings-specific** input files based on model configuration and type of scenarios of interest:
+Additionally, the user may need to specify more **settings-specific** input files based on model configuration and type of scenarios of interest:
 1. Operational\_reserves.csv: specify operational reserve requirements as a function of demand and renewables generation and penalty for not meeting these requirements.
 2. Energy\_share\_requirement.csv: specify regional renewable portfolio standard and clean energy standard style policies requiring minimum energy generation from qualifying resources.
 3. CO2\_cap.csv: specify regional CO2 emission limits.
@@ -32,6 +32,9 @@ Additionally, the user may need to specify eight more **settings-specific** inpu
 9. Hydrogen\_demand.csv: specify regional hydrogen production requirements.
 10. Hourly\_matching\_requirement.csv: specify hourly matching policies requiring minimum generation from qualifying resources in each model timestep. The second row specifies the hourly matching target percentage for each hourly matching constraint, and the remaining rows specify the participating demand to be matched in each timestep.
 11. Hourly\_matching\_requirement\_zonal.csv: Optional. Specify demand participating in hourly matching requirements as a fraction of total demand in each model region.
+12. Zones\_markets.csv: specify which zones trade with an external electricity market, and their hourly purchase and sale limits (`Markets: 1`).
+13. Market\_price.csv: specify time-series of the prices at which market zones buy from and sell to the market (`Markets: 1`).
+14. Market\_emissions.csv: specify time-series of the CO2 emission rate of electricity bought from the market (`Markets: 1`).
 
 !!! note "Note"
     Names of the input files are case sensitive.
@@ -847,3 +850,46 @@ This file contains inputs specifying regional hydrogen production requirements. 
 |Constraint\_Description| Names of hydrogen demand constraints; not to be read by model, but used as a helpful notation to the model user. |
 |Hydrogen\_Demand\_kt| Hydrogen production requirements in 1,000 tons|
 |PriceCap| Price of hydrogen per metric ton (USD/t)|
+
+### 2.9 Zones\_markets.csv
+
+This file is needed if `Markets: 1` in `genx_settings.yml`, and is read from the `system` folder. It lists the zones that are connected to an external electricity market, which they can buy from and sell to at the hourly prices in `Market_price.csv`. Purchases enter the zone's power balance as supply and sales as demand. In each time step, a zone cannot sell more than its own generation plus its net imports from other zones, less its share of transmission losses. Purchases therefore serve the zone's own demand and storage charging, and cannot be passed on to other zones.
+
+###### Table 30: Structure of the Zones\_markets.csv file
+---
+|**Column Name** | **Description**|
+| :------------ | :-----------|
+|Zone| Zone index, an integer from 1 to the number of zones. Each zone may appear at most once; zones that are not listed have no market.|
+|Market| 1 if the zone is connected to the market, 0 otherwise.|
+|Market\_Max\_Buy| Maximum electricity the zone can buy from the market in each time step [MW]. Ignored if `Market` is 0.|
+|Market\_Max\_Sell| Maximum electricity the zone can sell to the market in each time step [MW]. Ignored if `Market` is 0.|
+
+By default (`MarketDualFlow: 1`) a zone may buy and sell in the same time step. Since purchases cost the buy price and sales earn the sell price, this only pays if the sell price is above the buy price, so the inputs should not have such hours. 
+Note: With `MarketDualFlow: 0` a binary variable makes each zone either buy or sell in each time step, which turns the model into a mixed-integer program and cannot be used with Benders decomposition.
+
+### 2.10 Market\_price.csv
+
+This file is needed if `Markets: 1`. It gives the hourly prices of the external market, and must have one row per time step. With time domain reduction, the file is read from the `TimeDomainReductionFolder`, where it is written for the representative periods (see `ClusterMarketPrices` in [Time-domain reduction](@ref)).
+
+###### Table 31: Structure of the Market\_price.csv file
+---
+|**Column Name** | **Description**|
+| :------------ | :-----------|
+|Time\_Index| Index defining time step in the model.|
+|BuyPrice\_*z*| Price paid for electricity bought from the market in zone *z* [\$/MWh].|
+|SellPrice\_*z*| Price received for electricity sold to the market in zone *z* [\$/MWh].|
+
+Columns are matched to zones by their suffix *z* and may be given in any order. Every zone with `Market = 1` in `Zones_markets.csv` must have both a `BuyPrice_z` and a `SellPrice_z` column; columns for other zones are optional and not used.
+
+### 2.11 Market\_emissions.csv
+
+This file is needed if `Markets: 1`. It gives the hourly CO2 emission rate assigned to electricity bought from the market, and must have one row per time step. Like `Market_price.csv`, it is read from the `TimeDomainReductionFolder` when time domain reduction is used.
+
+###### Table 32: Structure of the Market\_emissions.csv file
+---
+|**Column Name** | **Description**|
+| :------------ | :-----------|
+|Time\_Index| Index defining time step in the model.|
+|CO2\_tons\_MWh\_*z*| Emission rate of electricity bought from the market in zone *z* [tCO2/MWh].|
+
+Emissions from purchases are added to the buying zone's emissions, in `emissions.csv` and in the CO2 cap (`CO2Cap` 1, 2 or 3). Sales are not credited, because the emissions of the electricity sold are already counted at the resources that generated it. A market zone without a `CO2_tons_MWh_z` column is given a rate of 0, with a warning.

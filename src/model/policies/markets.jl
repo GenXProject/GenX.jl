@@ -159,7 +159,6 @@ weighted by the time-step weights ``\omega_t``:
 \end{aligned}
 ```
 """
-
 function markets!(EP::AbstractModel, inputs::Dict, setup::Dict)
     T   = inputs["T"]      # Number of time steps
     Z   = inputs["Z"]      # Total zones
