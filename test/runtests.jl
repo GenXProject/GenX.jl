@@ -22,6 +22,10 @@ end
         include("test_time_domain_reduction.jl")
     end
 
+    @testset "Markets" begin
+        include("test_markets.jl")
+    end
+
     @testset "Piecewise Fuel" begin
         include("test_piecewisefuel.jl")
     end
