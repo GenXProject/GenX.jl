@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `capacity_decisions.jl` refactored to support both monolithic and Benders decomposition modes, cleanly separating capacity (master problem) and operational (subproblem) variables.
 - `generate_model.jl` updated to route model construction through Benders subproblem or monolithic paths based on the `Benders` settings flag.
 - Removed support for Julia 1.6-1.8
+- Removed support for Julia 1.9 (minimum is now Julia 1.10, the LTS release)
 - Updated tests to run with a Project.toml so we can specify HiGHS version to avoid test hanging
 
 ### Fixed

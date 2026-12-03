@@ -3,7 +3,7 @@
 ## Project Overview
 GenX is a **Julia-based electricity capacity expansion model** using JuMP for optimization. It determines cost-optimal generation, storage, transmission, and demand-side resource investments while respecting operational constraints, policies, and emissions limits.
 
-**Key Technologies**: Julia (≥1.6, recommend 1.9), JuMP (≥1.1.1), HiGHS/Gurobi/CPLEX solvers, CSV/DataFrames for I/O
+**Key Technologies**: Julia (≥1.10), JuMP (≥1.1.1), HiGHS/Gurobi/CPLEX solvers, CSV/DataFrames for I/O
 
 ## Architecture & Code Organization
 
@@ -115,7 +115,7 @@ thermal_resources = gen.Thermal  # Or gen[thermal(gen)]
 - Validate inputs: Ensure CSV files match expected schema (see docs)
 - Time domain reduction issues: Delete TDR folder to force regeneration
 - Use `ParameterScale=1` for numerical stability on large cases
-- Julia version matters: **Use Julia 1.9** for best performance (1.10 has known slowdowns)
+- Julia version matters: GenX requires Julia 1.10 (LTS) or later
 
 ## Documentation
 - Full docs: https://genxproject.github.io/GenX.jl/dev
@@ -179,7 +179,7 @@ GenX prioritizes **modularity and extensibility**. Each resource/policy module i
 
 ### 3. Testing Requirements
 **All PRs must pass CI tests:**
-- Tests run on Julia 1.6, 1.9, 1.10, and latest stable
+- Tests run on Julia 1.10 (LTS) and latest stable
 - Tests run on Ubuntu (all versions) + Windows (latest)
 - All tests in `test/runtests.jl` must pass
 - Example systems in `example_systems/` must run successfully
