@@ -34,6 +34,8 @@ function generate_planning_problem(setup::Dict, inputs::Dict, OPTIMIZER::MOI.Opt
 		error("MGA and Benders are not integrated yet.") 
 	elseif setup["UCommit"] == 1
 		error("User has set UCommit to 1. Benders decomposition is not compatible with UCommit == 1 because the subproblems will have binary variables. Please set UCommit to 0 or 2 to use Benders. ")
+	elseif setup["Markets"] == 1 && setup["MarketDualFlow"] == 0
+		error("User has set MarketDualFlow to 0. Benders decomposition is not compatible with MarketDualFlow == 0 because the subproblems will have binary variables. Please set MarketDualFlow to 1 to use Benders. ")
 	end
 
     # Initialize Objective Function Expression
@@ -42,6 +44,12 @@ function generate_planning_problem(setup::Dict, inputs::Dict, OPTIMIZER::MOI.Opt
     planning_model!(EP,setup,inputs)
 
     @variable(EP,vTHETA[1:inputs["REP_PERIOD"]]>=setup[:ThetaLB])
+
+    # Market sales can make a subperiod's operational cost negative, so ThetaLB (0 by default)
+    # would cut off feasible solutions
+    if setup["Markets"] == 1
+        set_market_theta_lb!(EP, inputs, setup)
+    end
 
     ## Define the objective function
     @objective(EP, Min, setup["ObjScale"]*(EP[:eObj]+sum(vTHETA)))
@@ -97,6 +105,32 @@ function generate_planning_problem(setup::Dict, inputs::Dict, OPTIMIZER::MOI.Opt
     presolver_time = time() - presolver_start_time
 
     return EP
+end
+
+@doc raw"""
+	set_market_theta_lb!(EP, inputs, setup)
+
+Lower the bound on each recourse variable `vTHETA[w]` so that it stays valid when market sales
+make the operational cost of subperiod `w` negative.
+
+Apart from market sales, the subproblem objective is a sum of non-negative costs, so it cannot
+fall below minus the largest possible sales revenue in the subperiod:
+
+```math
+\theta_w \geq -\sum_{t \in \mathcal{T}_w} \omega_t \sum_{z \in \mathcal{M}} \max(\pi^{sell}_{z,t}, 0) \, \overline{\Theta}^{Mkt}_{z}
+```
+
+The bound on `vTHETA[w]` is set to the smaller of this value and `setup[:ThetaLB]`.
+"""
+function set_market_theta_lb!(EP::Model, inputs::Dict, setup::Dict)
+	H = inputs["hours_per_subperiod"]
+	MZ = inputs["MZ"]
+	for w in 1:inputs["REP_PERIOD"]
+		Tw = ((w - 1) * H + 1):(w * H)
+		max_revenue = sum(inputs["omega"][t] * max(inputs["Market_SellPrices"][m, t], 0.0) *
+			inputs["Mrkt_Max_Sell"][m] for m in MZ, t in Tw; init = 0.0)
+		set_lower_bound(EP[:vTHETA][w], min(setup[:ThetaLB], -max_revenue))
+	end
 end
 
 @doc raw"""

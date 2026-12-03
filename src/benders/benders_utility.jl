@@ -50,6 +50,12 @@ function separate_inputs_subperiods(inputs::Dict)
         if haskey(inputs, "dfHM_absolute")
             inputs_all[w]["dfHM_absolute"] = inputs["dfHM_absolute"][Tw,:];
         end
+        # Market time series are Z x T
+        for k in ("Market_BuyPrices", "Market_SellPrices", "Market_CO2_tons_MWh")
+            if haskey(inputs, k)
+                inputs_all[w][k] = inputs[k][:,Tw];
+            end
+        end
         for k in keys(inputs)
             if !haskey(inputs_all[w],k)
                 inputs_all[w][k] = inputs[k];

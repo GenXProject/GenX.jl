@@ -181,6 +181,12 @@ GenX.write_angles
 GenX.write_settings_file
 ```
 
+## Write Markets
+```@autodocs
+Modules = [GenX]
+Pages = ["write_markets.jl"]
+```
+
 ## Write Allam Cycle LOX
 ```@docs
 GenX.write_allam_capacity

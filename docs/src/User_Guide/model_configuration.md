@@ -90,6 +90,12 @@ The following tables summarize the model settings parameters and their default/p
 |HourlyMatchingRequirement| Constraint to match generation from clean sources with hourly consumption.|
 ||1 = Constraint is active.|
 ||0 = Constraint is not active.|
+|Markets| Flag for trading electricity with an external market at exogenous hourly prices, in the zones set in `Zones_markets.csv`.|
+|| Default = 0 (no market).|
+|| 1 = active. Requires `Zones_markets.csv`, `Market_price.csv` and `Market_emissions.csv` in the system folder.|
+|MarketDualFlow| Only used if `Markets = 1`. Whether a market zone may buy and sell in the same time step.|
+|| Default = 1 (buying and selling in the same time step allowed; the model stays linear).|
+|| 0 = a zone either buys or sells in each time step (adds binary variables; not supported with Benders).|
 
 ## 4. Network related
 

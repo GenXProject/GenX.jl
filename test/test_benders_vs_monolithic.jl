@@ -30,6 +30,7 @@ const KNOWN_OPTIMA = Dict(
     4  => 4871.46029,
     5  => 5155.24455,
     10 => 40270.88422,
+    13 => 7093.44220,
 )
 
 # Example systems to test (number => folder name).
@@ -39,7 +40,11 @@ const EXAMPLE_CASES = [
     (4,  "4_three_zones_w_policies_slack"),
     (5,  "5_three_zones_w_piecewise_fuel"),
     (10, "10_IEEE_9_bus_DC_OPF"),
+    (13, "13_three_zones_w_markets"),
 ]
+
+# Cases that are only run with Gurobi
+const GUROBI_ONLY_CASES = [13]
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -114,10 +119,56 @@ end
 # Test set
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Market inputs in the Benders decomposition (no solve needed)
+# ---------------------------------------------------------------------------
+
+@testset "Benders market inputs" begin
+    case_dir = joinpath(@__DIR__, "benders", "13_three_zones_w_markets")
+    settings_path = joinpath(case_dir, "settings")
+    setup = redirect_stdout(devnull) do
+        configure_settings(joinpath(settings_path, "genx_settings.yml"),
+            joinpath(settings_path, "output_settings.yml"))
+    end
+    merge!(setup, GenX.configure_benders(joinpath(settings_path, "benders_settings.yml")))
+    inputs = redirect_stdout(devnull) do
+        load_inputs(setup, case_dir)
+    end
+    @test setup["Markets"] == 1
+
+    # Each subproblem gets the columns of its own subperiod of every market time series
+    inputs_decomp = GenX.separate_inputs_subperiods(inputs)
+    H = inputs["hours_per_subperiod"]
+    for w in 1:inputs["REP_PERIOD"]
+        Tw = ((w - 1) * H + 1):(w * H)
+        for k in ("Market_BuyPrices", "Market_SellPrices", "Market_CO2_tons_MWh")
+            @test inputs_decomp[w][k] == inputs[k][:, Tw]
+        end
+    end
+
+    # Market sales can make a subperiod's operational cost negative, so the lower bound on
+    # vTHETA must allow for the largest possible sales revenue in that subperiod
+    planning_problem = redirect_stdout(devnull) do
+        GenX.generate_planning_problem(setup, inputs, optimizer_with_attributes(HiGHS.Optimizer))
+    end
+    for w in 1:inputs["REP_PERIOD"]
+        Tw = ((w - 1) * H + 1):(w * H)
+        max_revenue = sum(inputs["omega"][t] * max(inputs["Market_SellPrices"][m, t], 0.0) *
+                          inputs["Mrkt_Max_Sell"][m] for m in inputs["MZ"], t in Tw)
+        @test lower_bound(planning_problem[:vTHETA][w]) ≈ min(setup[:ThetaLB], -max_revenue)
+    end
+end
+
 @testset "Benders vs Known Optimum" begin
     for (case_num, case_name) in EXAMPLE_CASES
         @testset "Example $case_num: $case_name" begin
-            run_benders_test(case_num, case_name, _BENDERS_OPTIMIZER)
+            if !_GUROBI_AVAILABLE && case_num in GUROBI_ONLY_CASES
+                @warn "Skipping Benders case $case_name: it needs Gurobi " *
+                      "(HiGHS infeasible subproblems give invalid cuts in MacroEnergySolvers)"
+                @test_skip false
+            else
+                run_benders_test(case_num, case_name, _BENDERS_OPTIMIZER)
+            end
         end
     end
 end

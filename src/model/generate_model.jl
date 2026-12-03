@@ -218,6 +218,13 @@ function operation_model!(EP::Model, setup::Dict, inputs::Dict)
     # Energy losses related to technologies
     create_empty_expression!(EP, :eELOSSByZone, Z)
 
+    # Electricity supplied by resources in each zone, used to limit market sales
+    # (storage and VRE-STOR contribute discharge only, not net of charging)
+    create_empty_expression!(EP, :eMaxMarketExportByZone, (Z, T))
+
+    # Total CO2 emissions by zone (fuel burning emissions + market emissions)
+    create_empty_expression!(EP, :eTotalEmissionsByZone, (Z, T))
+
     # Initialize Capacity Reserve Margin Expression
     if setup["CapacityReserveMargin"] > 0
         create_empty_expression!(EP,
@@ -347,7 +354,10 @@ function operation_model!(EP::Model, setup::Dict, inputs::Dict)
     end
 
     # Policies
-
+    # Energy trading with markets
+    if setup["Markets"] == 1
+        markets!(EP, inputs, setup)
+    end
     if setup["OperationalReserves"] > 0
         operational_reserves_constraints!(EP, inputs)
     end
