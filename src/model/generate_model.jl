@@ -151,13 +151,15 @@ function planning_model!(EP::Model, setup::Dict, inputs::Dict)
         EP = retrofit(EP, inputs)
     end
 
-    # Benders-only long-duration storage planning constraints (cross-period state-of-charge)
-    if setup["Benders"] == 1 && haskey(inputs, "SubPeriod_Index") && !isempty(inputs["STOR_LONG_DURATION"])
+    # Benders-only inter-period state-of-charge coupling for long-duration storage and hydro.
+    # The planning problem is built from the full-year inputs, which carry `Period_Map`; each
+    # subproblem gets `SubPeriod_Index` from that same map (separate_inputs_subperiods), and its
+    # per-period state-of-charge variables link to the ones created here.
+    if setup["Benders"] == 1 && haskey(inputs, "Period_Map") && !isempty(inputs["STOR_LONG_DURATION"])
         long_duration_storage_planning!(EP, inputs, setup)
     end
 
-    # Benders-only hydro inter-period linkage planning constraints
-    if setup["Benders"] == 1 && haskey(inputs, "SubPeriod_Index") && !isempty(inputs["STOR_HYDRO_LONG_DURATION"])
+    if setup["Benders"] == 1 && haskey(inputs, "Period_Map") && !isempty(inputs["STOR_HYDRO_LONG_DURATION"])
         hydro_inter_period_linkage_planning!(EP, inputs)
     end
 

@@ -114,7 +114,9 @@ function storage_all!(EP::Model, inputs::Dict, setup::Dict)
 
     # Links state of charge in first time step with decisions in last time step of each subperiod
     # We use a modified formulation of this constraint (cSoCBalLongDurationStorageStart) when operations wrapping and long duration storage are being modeled
-    if representative_periods > 1 && !isempty(STOR_LONG_DURATION)
+    # A Benders subproblem (`SubPeriod_Index`) holds a single representative period, but its
+    # long-duration storage still uses that formulation, linked to the planning problem.
+    if (representative_periods > 1 || haskey(inputs, "SubPeriod_Index")) && !isempty(STOR_LONG_DURATION)
         CONSTRAINTSET = STOR_SHORT_DURATION
     else
         CONSTRAINTSET = STOR_ALL

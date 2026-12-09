@@ -122,7 +122,10 @@ function hydro_res!(EP::Model, inputs::Dict, setup::Dict)
 
     ### Constratints ###
 
-    if representative_periods > 1 && !isempty(inputs["STOR_HYDRO_LONG_DURATION"])
+    # Long-duration hydro uses its own start-of-period balance (cHydroReservoirLongDurationStorageStart)
+    # when modeling several representative periods, or a single one in a Benders subproblem
+    # (`SubPeriod_Index`), where it is linked to the planning problem.
+    if (representative_periods > 1 || haskey(inputs, "SubPeriod_Index")) && !isempty(inputs["STOR_HYDRO_LONG_DURATION"])
         CONSTRAINTSET = STOR_HYDRO_SHORT_DURATION
     else
         CONSTRAINTSET = HYDRO_RES

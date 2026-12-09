@@ -1698,9 +1698,17 @@ function get_local_output_bundle(inputs::Dict, setup::Dict, subproblems_local::V
 				raw_interior = dual.(EP[:cSoCBalInterior][INTERIOR_LOCAL, STOR_ALL])
 				storagedual_subprob[s][STOR_ALL, INTERIOR_LOCAL] .= Matrix{Float64}(raw_interior.data)' ./ omega_local[INTERIOR_LOCAL]'
 			end
+			# Long-duration storage has its own start-of-period balance, linked to the planning
+			# problem, in place of cSoCBalStart (see write_storagedual).
 			if haskey(EP, :cSoCBalStart)
-				raw_start = dual.(EP[:cSoCBalStart][START_LOCAL, STOR_ALL])
-				storagedual_subprob[s][STOR_ALL, START_LOCAL] .= Matrix{Float64}(raw_start.data)' ./ omega_local[START_LOCAL]'
+				START_STOR = intersect(STOR_ALL, axes(EP[:cSoCBalStart])[2])
+				raw_start = dual.(EP[:cSoCBalStart][START_LOCAL, START_STOR])
+				storagedual_subprob[s][START_STOR, START_LOCAL] .= Matrix{Float64}(raw_start.data)' ./ omega_local[START_LOCAL]'
+			end
+			if haskey(EP, :cSoCBalLongDurationStorageStart)
+				STOR_LDS = inputs["STOR_LONG_DURATION"]
+				raw_lds_start = dual.(EP[:cSoCBalLongDurationStorageStart])
+				storagedual_subprob[s][STOR_LDS, START_LOCAL] .= Matrix{Float64}(raw_lds_start.data)' ./ omega_local[START_LOCAL]'
 			end
 		end
 		if subprob_has_duals && !isempty(VRE_STOR) && !isempty(VS_STOR)

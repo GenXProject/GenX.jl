@@ -57,6 +57,62 @@ function _set_yaml_key!(filepath::AbstractString, key::AbstractString, value)
     YAML.write_file(filepath, d)
 end
 
+"""Load the settings and inputs of the case in `case_dir`, with `Benders` set to `benders`."""
+function load_test_case(case_dir::AbstractString, benders::Int)
+    settings_path = joinpath(case_dir, "settings")
+    genx_settings = joinpath(settings_path, "genx_settings.yml")
+    _set_yaml_key!(genx_settings, "Benders", benders)
+    setup = redirect_stdout(devnull) do
+        configure_settings(genx_settings, joinpath(settings_path, "output_settings.yml"))
+    end
+    merge!(setup, GenX.configure_benders(joinpath(settings_path, "benders_settings.yml")))
+    setup["settings_path"] = settings_path
+    inputs = redirect_stdout(devnull) do
+        load_inputs(setup, case_dir)
+    end
+    return setup, inputs
+end
+
+"""
+Solve the case in `case_dir` monolithically with HiGHS and return its optimal objective, which
+includes `ObjScale`, as the Benders bounds do.
+"""
+function solve_monolithic(case_dir::AbstractString)
+    setup, inputs = load_test_case(case_dir, 0)
+    EP = redirect_stdout(devnull) do
+        GenX.generate_model(setup, inputs,
+            GenX.configure_solver(setup["settings_path"], HiGHS.Optimizer; solver_name = "highs"))
+    end
+    @objective(EP, Min, setup["ObjScale"] * EP[:eObj])
+    set_silent(EP)
+    optimize!(EP)
+    @test termination_status(EP) == MOI.OPTIMAL
+    return objective_value(EP)
+end
+
+"""
+Build the Benders planning problem and subproblems of the case in `case_dir` with HiGHS, and
+return the case's settings and inputs with them.
+"""
+function build_benders(case_dir::AbstractString)
+    setup, inputs = load_test_case(case_dir, 1)
+    benders_inputs = redirect_stdout(devnull) do
+        GenX.generate_benders_inputs(setup, inputs, GenX.separate_inputs_subperiods(inputs),
+            HiGHS.Optimizer)
+    end
+    return setup, inputs, benders_inputs
+end
+
+"""Run Benders on the problems `build_benders` returned."""
+function solve_benders(setup::Dict, benders_inputs::Dict)
+    return with_logger(ConsoleLogger(stderr, Logging.Error)) do
+        redirect_stdout(devnull) do
+            GenX.MacroEnergySolvers.benders(benders_inputs["planning_problem"],
+                benders_inputs["subproblems"], benders_inputs["planning_variables_sub"], setup)
+        end
+    end
+end
+
 """
 `ObjScale` multiplies the whole objective, so with `ObjScale = s` the Benders upper bound must be
 `s` times the known optimum. Run example 1 on a temporary copy with `ObjScale = 2`. If the planning
@@ -124,47 +180,138 @@ function run_market_revenue_test(; obj_scale::Real, sell_price_factor::Real,
         end
         CSV.write(prices_csv, prices)
 
-        function load_case(benders::Int)
-            _set_yaml_key!(genx_settings, "Benders", benders)
-            setup = redirect_stdout(devnull) do
-                configure_settings(genx_settings, joinpath(settings_path, "output_settings.yml"))
-            end
-            merge!(setup, GenX.configure_benders(joinpath(settings_path, "benders_settings.yml")))
-            setup["settings_path"] = settings_path
-            inputs = redirect_stdout(devnull) do
-                load_inputs(setup, case_dir)
-            end
-            return setup, inputs
-        end
-
-        setup, inputs = load_case(0)
-        EP = redirect_stdout(devnull) do
-            GenX.generate_model(setup, inputs,
-                GenX.configure_solver(settings_path, HiGHS.Optimizer; solver_name = "highs"))
-        end
-        @objective(EP, Min, setup["ObjScale"] * EP[:eObj])
-        set_silent(EP)
-        optimize!(EP)
-        @test termination_status(EP) == MOI.OPTIMAL
-        optimum = objective_value(EP)
-
-        setup, inputs = load_case(1)
-        benders_inputs = redirect_stdout(devnull) do
-            GenX.generate_benders_inputs(setup, inputs, GenX.separate_inputs_subperiods(inputs),
-                HiGHS.Optimizer)
-        end
-        results = with_logger(ConsoleLogger(stderr, Logging.Error)) do
-            redirect_stdout(devnull) do
-                GenX.MacroEnergySolvers.benders(benders_inputs["planning_problem"],
-                    benders_inputs["subproblems"], benders_inputs["planning_variables_sub"], setup)
-            end
-        end
+        optimum = solve_monolithic(case_dir)
+        setup, _, benders_inputs = build_benders(case_dir)
+        results = solve_benders(setup, benders_inputs)
         lb, ub = results.LB_hist[end], results.UB_hist[end]
         # The case the bound has to allow for: every subproblem objective is negative.
         @test all(results.subop_sol[w].op_cost < 0 for w in keys(results.subop_sol))
         @test lb <= optimum + 1e-6 * abs(optimum)
         @test optimum <= ub + 1e-6 * abs(optimum)
         @test abs(ub - lb) / abs(ub) <= setup[:ConvTol]
+    end
+end
+
+"""
+Copy test case 1 to `dst` as a case in which long-duration storage (`kind = :storage`) or
+long-duration hydro (`kind = :hydro`) is worth far more than the Benders tolerance, with `LDS`
+set to `lds`: energy is plentiful in the first representative period and scarce in the others,
+and only the coupling of the state of charge across periods can carry it over.
+
+  - `:storage`: wind and solar are available in the first representative period only, at a tenth
+    of their cost; the three batteries' energy capacity is free (up to 10,000 hours) and their
+    power capacity costs a hundredth.
+  - `:hydro`: a 2 GW reservoir with 500 hours of storage is added in zone 1, with inflows of 80%
+    of its capacity in the first representative period and 5% in the others. It can retire, at no
+    saving, so that its capacity is a planning decision, as for every resource in the Benders
+    test cases.
+
+Solves use dual simplex on one thread (see `run_market_revenue_test`).
+"""
+function make_lds_case(dst::AbstractString, kind::Symbol; lds::Int = 1)
+    cp(joinpath(@__DIR__, "benders", "1_three_zones"), dst)
+    for d in ("results", "results_benders")
+        rm(joinpath(dst, d); recursive = true, force = true)
+    end
+    highs_settings = joinpath(dst, "settings", "highs_settings.yml")
+    _set_yaml_key!(highs_settings, "Method", "simplex")
+    _set_yaml_key!(highs_settings, "threads", 1)
+
+    demand = CSV.read(joinpath(dst, "system", "Demand_data.csv"), DataFrame)
+    variability_csv = joinpath(dst, "system", "Generators_variability.csv")
+    variability = CSV.read(variability_csv, DataFrame)
+    first_period = variability.Time_Index .<= demand[1, :Timesteps_per_Rep_Period]
+    resources = joinpath(dst, "resources")
+    if kind == :storage
+        storage_csv = joinpath(resources, "Storage.csv")
+        storage = CSV.read(storage_csv, DataFrame)
+        storage[!, :LDS] = fill(lds, nrow(storage))
+        storage[!, :Inv_Cost_per_MWhyr] = zeros(nrow(storage))
+        storage[!, :Fixed_OM_Cost_per_MWhyr] = zeros(nrow(storage))
+        storage[!, :Max_Duration] = fill(10_000, nrow(storage))
+        storage[!, :Inv_Cost_per_MWyr] = storage[!, :Inv_Cost_per_MWyr] .* 0.01
+        storage[!, :Fixed_OM_Cost_per_MWyr] = storage[!, :Fixed_OM_Cost_per_MWyr] .* 0.01
+        CSV.write(storage_csv, storage)
+        vre_csv = joinpath(resources, "Vre.csv")
+        vre = CSV.read(vre_csv, DataFrame)
+        vre[!, :Inv_Cost_per_MWyr] = vre[!, :Inv_Cost_per_MWyr] .* 0.1
+        vre[!, :Fixed_OM_Cost_per_MWyr] = vre[!, :Fixed_OM_Cost_per_MWyr] .* 0.1
+        CSV.write(vre_csv, vre)
+        for c in names(variability)
+            if occursin("solar", c) || occursin("wind", c)
+                variability[!, c] = Float64.(first_period)
+            end
+        end
+    elseif kind == :hydro
+        CSV.write(joinpath(resources, "Hydro.csv"),
+            DataFrame(Resource = ["MA_hydro"], Zone = [1], LDS = [lds],
+                Hydro_Energy_To_Power_Ratio = [500], Existing_Cap_MW = [2000.0],
+                New_Build = [0], Can_Retire = [1], Min_Cap_MW = [0], Max_Cap_MW = [-1],
+                Min_Power = [0.0], Ramp_Up_Percentage = [1.0], Ramp_Dn_Percentage = [1.0],
+                Inv_Cost_per_MWyr = [0], Fixed_OM_Cost_per_MWyr = [0], Var_OM_Cost_per_MWh = [0],
+                region = ["MA"], cluster = [1]))
+        variability[!, :MA_hydro] = ifelse.(first_period, 0.8, 0.05)
+    else
+        error("unknown long-duration storage case $kind")
+    end
+    CSV.write(variability_csv, variability)
+    return dst
+end
+
+"""
+Check that the Benders decomposition of an LDS case couples the state of charge of its
+long-duration resources across representative periods. The planning problem holds the
+inter-period state-of-charge variables, and in each subproblem, which holds one representative
+period, the period's state-of-charge variables are linking variables, fixed by the planning
+problem, and the long-duration resources are left out of the circular start-of-period balance,
+which would hold their net change over the period at zero.
+"""
+function check_lds_coupling(kind::Symbol, inputs::Dict, benders_inputs::Dict)
+    lds, state_vars, circular, resource_dim = kind == :storage ?
+        (inputs["STOR_LONG_DURATION"], (:vSOCw, :vdSOC), :cSoCBalStart, 2) :
+        (inputs["STOR_HYDRO_LONG_DURATION"], (:vSOC_HYDROw, :vdSOC_HYDRO), :cHydroReservoirStart, 1)
+    @test !isempty(lds)
+    planning = benders_inputs["planning_problem"]
+    @test filter(k -> !haskey(planning, k), collect(state_vars)) == Symbol[]
+    for sp in benders_inputs["subproblems"]
+        m = sp[:model]
+        linking = Set(benders_inputs["planning_variables_sub"][sp[:subproblem_index]])
+        @test [name(v) for k in state_vars for v in m[k] if !(name(v) in linking)] == String[]
+        @test intersect(axes(m[circular])[resource_dim], lds) == Int[]
+    end
+end
+
+"""
+Solve an LDS case (`make_lds_case`) monolithically and with Benders, and write the Benders
+outputs. The Benders bounds must bracket the monolithic optimum. Without the coupling in the
+planning problem, or with the subproblems still holding each period's storage to a cycle, Benders
+converged to the optimum without long-duration storage instead, which the case puts far above the
+optimum with it.
+"""
+function run_lds_test(kind::Symbol)
+    mktempdir() do tmp
+        case_dir = make_lds_case(joinpath(tmp, "with_lds"), kind)
+        optimum = solve_monolithic(case_dir)
+        without_lds = solve_monolithic(make_lds_case(joinpath(tmp, "without_lds"), kind; lds = 0))
+
+        setup, inputs, benders_inputs = build_benders(case_dir)
+        @test without_lds - optimum > 10 * setup[:ConvTol] * abs(optimum)
+        check_lds_coupling(kind, inputs, benders_inputs)
+
+        results = solve_benders(setup, benders_inputs)
+        lb, ub = results.LB_hist[end], results.UB_hist[end]
+        @test lb <= optimum + 1e-6 * abs(optimum)
+        @test optimum <= ub + 1e-6 * abs(optimum)
+        @test abs(ub - lb) / abs(ub) <= setup[:ConvTol]
+
+        # The storage duals of each period's first hour come from the long-duration start balance
+        # for these resources, not from cSoCBalStart, which leaves them out.
+        outpath = joinpath(tmp, "results_benders")
+        redirect_stdout(devnull) do
+            GenX.write_benders_output(results, outpath, setup, inputs,
+                benders_inputs["planning_problem"], benders_inputs["subproblems"])
+        end
+        @test isfile(joinpath(outpath, "storagebal_duals.csv"))
     end
 end
 
@@ -292,6 +439,15 @@ end
 
 @testset "Benders with negative market buy prices (ObjScale = 0.5)" begin
     run_market_revenue_test(obj_scale = 0.5, sell_price_factor = 1, buy_price_factor = -1)
+end
+
+@testset "Benders long-duration storage coupling" begin
+    @testset "storage" begin
+        run_lds_test(:storage)
+    end
+    @testset "hydro" begin
+        run_lds_test(:hydro)
+    end
 end
 
 @testset "Benders vs Known Optimum" begin
