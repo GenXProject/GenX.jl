@@ -73,6 +73,7 @@ end
 
 @testset "Benders decomposition" begin
     include("test_benders_vs_monolithic.jl")
+    include("test_multistage_benders.jl")
 end
 
 # Test writing outputs

@@ -9,8 +9,9 @@ plus the sum of those recourse approximations.  Also constructs the dictionary
 `eAvailableCapacity` (mapping of all new capacity variables) used by
 the Benders algorithm in MacroEnergySolvers.jl.
 
-Raises an error if retrofits or multi-stage planning are enabled, as these are not yet
-compatible with Benders decomposition.
+Raises an error if retrofits or modeling to generate alternatives are enabled, as these are not
+yet compatible with Benders decomposition. In multi-stage runs it builds the planning problem of
+the current stage (`setup["MultiStageSettingsDict"]["CurStage"]`).
 """
 function generate_planning_problem(setup::Dict, inputs::Dict, OPTIMIZER::MOI.OptimizerWithAttributes)
 
@@ -26,17 +27,7 @@ function generate_planning_problem(setup::Dict, inputs::Dict, OPTIMIZER::MOI.Opt
     # eTotalCapCharge, eTotalCapEnergy and eAvail_Trans_Cap all have a JuMP variable
     @variable(EP, vZERO==0)
 
-	if !isempty(inputs["RETROFIT_OPTIONS"])
-		error("Benders not yet supported with retrofits")
-	elseif setup["MultiStage"] > 0
-		error("Multistage and Benders are not integrated yet.")
-	elseif setup["ModelingToGenerateAlternatives"] > 0
-		error("MGA and Benders are not integrated yet.") 
-	elseif setup["UCommit"] == 1
-		error("User has set UCommit to 1. Benders decomposition is not compatible with UCommit == 1 because the subproblems will have binary variables. Please set UCommit to 0 or 2 to use Benders. ")
-	elseif setup["Markets"] == 1 && setup["MarketDualFlow"] == 0
-		error("User has set MarketDualFlow to 0. Benders decomposition is not compatible with MarketDualFlow == 0 because the subproblems will have binary variables. Please set MarketDualFlow to 1 to use Benders. ")
-	end
+	check_benders_supported(setup, inputs)
 
     # Initialize Objective Function Expression
     EP[:eObj] = AffExpr(0.0)
@@ -52,54 +43,16 @@ function generate_planning_problem(setup::Dict, inputs::Dict, OPTIMIZER::MOI.Opt
     end
 
     ## Define the objective function
-    @objective(EP, Min, setup["ObjScale"]*(EP[:eObj]+sum(vTHETA)))
+    # Each vTHETA[w] approximates subproblem w's objective, which already includes ObjScale
+    # (generate_operation_subproblem), so it enters with coefficient 1. The Benders solver also
+    # recovers the planning cost as the objective minus sum(vTHETA), which needs that coefficient.
+    @objective(EP, Min, setup["ObjScale"]*EP[:eObj] + sum(vTHETA))
 
 	# eAvailableCapacity maps an integer index to each individual capacity decision variable
 	# appearing in the total-capacity expressions. MacroEnergySolvers consumes it via
 	# values(EP[:eAvailableCapacity]) to detect/clamp negative capacities (benders/planning.jl).
 	EP[:eAvailableCapacity] = Dict()
-
-	# eTotalCap[y] is an affine expression per resource; keys(cap_exp.terms) are the capacity
-	# variables in it (e.g. vCAP, vRETCAP). Register every variable across all resources.
-	for cap_exp in EP[:eTotalCap]
-		for v in keys(cap_exp.terms)
-			EP[:eAvailableCapacity][length(EP[:eAvailableCapacity]) + 1] = v
-		end
-	end
-	if haskey(EP, :eTotalCap_AllamcycleLOX)
-		for cap_exp in EP[:eTotalCap_AllamcycleLOX]
-			for v in keys(cap_exp.terms)
-				EP[:eAvailableCapacity][length(EP[:eAvailableCapacity]) + 1] = v
-			end
-		end
-	end
-	if haskey(EP, :eTotalCapCharge)
-		for cap_exp in EP[:eTotalCapCharge]
-			for v in keys(cap_exp.terms)
-				EP[:eAvailableCapacity][length(EP[:eAvailableCapacity]) + 1] = v
-			end
-		end
-	end
-	if haskey(EP, :eTotalCapEnergy)
-		for cap_exp in EP[:eTotalCapEnergy]
-			for v in keys(cap_exp.terms)
-				EP[:eAvailableCapacity][length(EP[:eAvailableCapacity]) + 1] = v
-			end
-		end
-	end
-
-	# vNEW_TRANS_CAP and vNEW_TRANS_LINES are already a container of variables, so register them directly.
-	if haskey(EP, :vNEW_TRANS_CAP)
-		for v in EP[:vNEW_TRANS_CAP]
-			EP[:eAvailableCapacity][length(EP[:eAvailableCapacity]) + 1] = v
-		end
-	end
-
-	if haskey(EP, :vNEW_TRANS_LINES)
-		for v in EP[:vNEW_TRANS_LINES]
-			EP[:eAvailableCapacity][length(EP[:eAvailableCapacity]) + 1] = v
-		end
-	end
+	register_planning_capacity!(EP[:eAvailableCapacity], EP)
 
     ## Record pre-solver time
     presolver_time = time() - presolver_start_time
@@ -109,28 +62,103 @@ end
 
 @doc raw"""
 	set_market_theta_lb!(EP, inputs, setup)
+	set_market_theta_lb!(thetas, inputs, setup, stage_factor)
 
-Lower the bound on each recourse variable `vTHETA[w]` so that it stays valid when market sales
-make the operational cost of subperiod `w` negative.
+Lower the bound on each recourse variable `vTHETA[w]` so that it stays valid when the market makes
+the operational cost of subperiod `w` negative.
 
-Apart from market sales, the subproblem objective is a sum of non-negative costs, so it cannot
-fall below minus the largest possible sales revenue in the subperiod:
+Apart from the market, the subproblem cost is a sum of non-negative costs. The market can lower it
+by at most the revenue from selling at positive prices and buying at negative prices, both at their
+limits: with `MarketDualFlow: 1`, which Benders requires, a zone can buy and sell in the same hour.
+`vTHETA[w]` approximates the subproblem objective, which is that cost times `ObjScale` ``s``, and in
+a perfect-foresight multi-stage run also times its stage's factor ``f`` (`BendersObjFactor`), so
 
 ```math
-\theta_w \geq -\sum_{t \in \mathcal{T}_w} \omega_t \sum_{z \in \mathcal{M}} \max(\pi^{sell}_{z,t}, 0) \, \overline{\Theta}^{Mkt}_{z}
+\theta_w \geq -s f \sum_{t \in \mathcal{T}_w} \omega_t \sum_{z \in \mathcal{M}} \left( \max(\pi^{sell}_{z,t}, 0) \, \overline{\Theta}^{Mkt}_{z} + \max(-\pi^{buy}_{z,t}, 0) \, \overline{\Pi}^{Mkt}_{z} \right)
 ```
 
-The bound on `vTHETA[w]` is set to the smaller of this value and `setup[:ThetaLB]`.
+The bound on `vTHETA[w]` is set to the smaller of this value and `setup[:ThetaLB]`. The first method
+sets it on `EP[:vTHETA]`, with ``f = 1``; the second on `thetas`, the `vTHETA` variables of one
+stage in the order of its subperiods, with ``f`` = `stage_factor`.
 """
 function set_market_theta_lb!(EP::Model, inputs::Dict, setup::Dict)
+	set_market_theta_lb!(EP[:vTHETA], inputs, setup, 1.0)
+end
+
+function set_market_theta_lb!(thetas::AbstractVector{VariableRef}, inputs::Dict, setup::Dict,
+	stage_factor::Real)
 	H = inputs["hours_per_subperiod"]
 	MZ = inputs["MZ"]
 	for w in 1:inputs["REP_PERIOD"]
 		Tw = ((w - 1) * H + 1):(w * H)
-		max_revenue = sum(inputs["omega"][t] * max(inputs["Market_SellPrices"][m, t], 0.0) *
-			inputs["Mrkt_Max_Sell"][m] for m in MZ, t in Tw; init = 0.0)
-		set_lower_bound(EP[:vTHETA][w], min(setup[:ThetaLB], -max_revenue))
+		max_revenue = sum(inputs["omega"][t] *
+			(max(inputs["Market_SellPrices"][m, t], 0.0) * inputs["Mrkt_Max_Sell"][m] +
+			 max(-inputs["Market_BuyPrices"][m, t], 0.0) * inputs["Mrkt_Max_Buy"][m])
+			for m in MZ, t in Tw; init = 0.0)
+		set_lower_bound(thetas[w],
+			min(setup[:ThetaLB], -setup["ObjScale"] * stage_factor * max_revenue))
 	end
+	return nothing
+end
+
+@doc raw"""
+	check_benders_supported(setup::Dict, inputs::Dict)
+
+Raise an error for the features Benders decomposition does not support yet: retrofits, modeling
+to generate alternatives, integer unit commitment (`UCommit: 1`), and markets without
+`MarketDualFlow: 1`, whose subproblems would have binary variables.
+"""
+function check_benders_supported(setup::Dict, inputs::Dict)
+	if !isempty(inputs["RETROFIT_OPTIONS"])
+		error("Benders not yet supported with retrofits")
+	elseif setup["ModelingToGenerateAlternatives"] > 0
+		error("MGA and Benders are not integrated yet.")
+	elseif setup["UCommit"] == 1
+		error("User has set UCommit to 1. Benders decomposition is not compatible with UCommit == 1 because the subproblems will have binary variables. Please set UCommit to 0 or 2 to use Benders. ")
+	elseif setup["Markets"] == 1 && setup["MarketDualFlow"] == 0
+		error("User has set MarketDualFlow to 0. Benders decomposition is not compatible with MarketDualFlow == 0 because the subproblems will have binary variables. Please set MarketDualFlow to 1 to use Benders. ")
+	end
+	return nothing
+end
+
+@doc raw"""
+	register_planning_capacity!(registry::Dict, objects)
+
+Add every capacity decision variable of a planning problem to `registry` (`eAvailableCapacity`):
+the variables in the total-capacity expressions (e.g. `vCAP`, `vRETCAP`) and the new
+transmission capacity variables. `objects` is the planning model, or a `Dict` of the objects of
+one stage of a perfect-foresight multi-stage planning problem.
+"""
+function register_planning_capacity!(registry::Dict, objects)
+	register_capacity_variables!(registry, objects[:eTotalCap])
+	for sym in (:eTotalCap_AllamcycleLOX, :eTotalCapCharge, :eTotalCapEnergy)
+		haskey(objects, sym) && register_capacity_variables!(registry, objects[sym])
+	end
+
+	# vNEW_TRANS_CAP and vNEW_TRANS_LINES are already containers of variables.
+	for sym in (:vNEW_TRANS_CAP, :vNEW_TRANS_LINES)
+		haskey(objects, sym) && register_capacity_variables!(registry, objects[sym])
+	end
+	return registry
+end
+
+@doc raw"""
+	register_capacity_variables!(registry::Dict, capacity)
+
+Add every variable appearing in the total-capacity entries of `capacity` to `registry`, keyed by
+consecutive integers. An entry is usually an affine expression, but for a resource that can be
+neither built nor retired it is a bare variable (multi-stage existing capacity) or a constant,
+which has no variables to register.
+"""
+function register_capacity_variables!(registry::Dict, capacity)
+	for cap_exp in capacity
+		variables = cap_exp isa AbstractVariableRef ? (cap_exp,) :
+					cap_exp isa GenericAffExpr ? keys(cap_exp.terms) : ()
+		for v in variables
+			registry[length(registry) + 1] = v
+		end
+	end
+	return registry
 end
 
 @doc raw"""

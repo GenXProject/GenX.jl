@@ -13,20 +13,28 @@ default to enabled when the key is absent.
 
 If the planning problem has no solver values (e.g. the algorithm did not converge),
 only the status file and convergence CSV are written and the function returns early.
+
+In a perfect-foresight multi-stage run, one Benders run solves every stage: `stage` then selects
+the subproblems whose results are written, and `planning_problem` must have that stage's
+objects registered under their usual names (see [`activate_stage!`](@ref)). Warnings about the run
+as a whole are then given with stage 1 only.
 """
-function write_benders_output(benders_results::NamedTuple, outpath::AbstractString, setup::Dict, inputs::Dict, planning_problem::Model, subproblems::Union{Vector{Dict{Any, Any}},DistributedArrays.DArray})
+function write_benders_output(benders_results::NamedTuple, outpath::AbstractString, setup::Dict, inputs::Dict, planning_problem::Model, subproblems::Union{Vector{Dict{Any, Any}},DistributedArrays.DArray};
+	stage::Union{Int, Nothing} = nothing)
+	mkpath(outpath)
 	sink = output_sink(outpath, setup)
 	if setup["OutputFullTimeSeries"] == 1 && sink isa FileSink
 		mkpath(joinpath(outpath, setup["OutputFullTimeSeriesFolder"]))
 	end
 	return with_output_sink(sink) do
 		write_benders_output_to_sink(benders_results, outpath, setup, inputs,
-			planning_problem, subproblems)
+			planning_problem, subproblems; stage = stage)
 	end
 end
 
 # Body of write_benders_output, run with the output sink active
-function write_benders_output_to_sink(benders_results::NamedTuple, outpath::AbstractString, setup::Dict, inputs::Dict, planning_problem::Model, subproblems::Union{Vector{Dict{Any, Any}},DistributedArrays.DArray})
+function write_benders_output_to_sink(benders_results::NamedTuple, outpath::AbstractString, setup::Dict, inputs::Dict, planning_problem::Model, subproblems::Union{Vector{Dict{Any, Any}},DistributedArrays.DArray};
+	stage::Union{Int, Nothing} = nothing)
 	output_settings_d = get(setup, "WriteOutputsSettingsDict", Dict{String, Bool}())
 
 	write_settings_file(outpath, setup)
@@ -43,8 +51,12 @@ function write_benders_output_to_sink(benders_results::NamedTuple, outpath::Abst
 	if haskey(benders_results, :termination_status)
 		dfConv.Status = vcat([string(benders_results.termination_status)], fill("", max(length(LB_hist) - 1, 0)))
 	end
-	
-	@warn """
+
+	# A perfect-foresight run writes every stage from one Benders run: warn about the run once,
+	# with its first stage.
+	warn_about_run = something(stage, 1) == 1
+
+	warn_about_run && @warn """
 	Planning-problem dual outputs (subsidy revenue, CO2 cap prices) are not written for Benders.
 	These shadow prices from the incumbent planning solution may not be reliably recoverable
 	from the master problem. If you have questions or comments regarding this, please open an issue.
@@ -71,7 +83,8 @@ function write_benders_output_to_sink(benders_results::NamedTuple, outpath::Abst
 		end
 	end
 
-	if gap_hist[end] > setup[:ConvTol]
+	# A large negative gap means the upper bound fell below the lower bound, so the bounds are invalid.
+	if warn_about_run && abs(gap_hist[end]) > setup[:ConvTol]
 		@warn "Benders decomposition did not converge to the requested tolerance $(setup[:ConvTol]). Final gap was: $(gap_hist[end])"
 	end
 
@@ -87,11 +100,18 @@ function write_benders_output_to_sink(benders_results::NamedTuple, outpath::Abst
 		return nothing
 	end
 
-	benders_bundle = collect_benders_output_bundle(inputs, setup, subproblems)
+	benders_bundle = collect_benders_output_bundle(inputs, setup, subproblems; stage = stage)
 
-	# Full cost breakdown (first-stage from planning_sol + operational from the subproblem bundle).
+	# Full cost breakdown (first-stage from planning_sol + operational from the subproblems).
+	# Multi-stage runs write costs.csv and costs_undiscounted.csv, on the same basis and with the
+	# same rows as write_outputs, so the multi-stage summary can stack them across stages.
 	if get(output_settings_d, "WriteCosts", true)
-		write_planning_problem_costs(outpath, inputs, setup, benders_results, planning_problem, benders_bundle)
+		if setup["MultiStage"] == 1
+			write_costs_benders(outpath, inputs, setup, planning_problem,
+				benders_results.planning_sol, subproblems; stage = stage)
+		else
+			write_planning_problem_costs(outpath, inputs, setup, benders_results, planning_problem, benders_bundle)
+		end
 	end
 
 	if get(output_settings_d, "WriteCO2", true)
@@ -144,8 +164,8 @@ function write_benders_output_to_sink(benders_results::NamedTuple, outpath::Abst
 		end
 	end
 
-	# Time weights
-	if get(output_settings_d, "WriteTimeWeights", true)
+	# Time weights (not written for multi-stage runs, as in write_outputs)
+	if setup["MultiStage"] == 0 && get(output_settings_d, "WriteTimeWeights", true)
 		elapsed = @elapsed write_time_weights(outpath, inputs)
 		println("Time elapsed for writing time weights is")
 		println(elapsed)
@@ -153,14 +173,16 @@ function write_benders_output_to_sink(benders_results::NamedTuple, outpath::Abst
 
 	# Capacity factor
 	if get(output_settings_d, "WriteCapacityFactor", true)
-		elapsed = @elapsed write_capacityfactor_benders(outpath, inputs, setup, benders_bundle, planning_problem)
+		elapsed = @elapsed write_capacityfactor_benders(outpath, inputs, setup, benders_bundle, planning_problem, benders_results.planning_sol)
 		println("Time elapsed for writing capacity factor is")
 		println(elapsed)
 	end
 
 	# Shadow-price-based outputs (subproblem LMP duals required)
 	if benders_bundle.has_subproblem_duals
-		if get(output_settings_d, "WritePrice", true)
+		# Prices, energy revenue and charging cost are not written for multi-stage runs, as in
+		# write_outputs; reliability and storage duals are.
+		if setup["MultiStage"] == 0 && get(output_settings_d, "WritePrice", true)
 			elapsed = @elapsed write_price_benders(outpath, inputs, setup, benders_bundle.price)
 			println("Time elapsed for writing prices is")
 			println(elapsed)
@@ -249,6 +271,7 @@ function write_capacity_benders(path::AbstractString, inputs::Dict, setup::Dict,
 	planning_problem::Model, planning_sol::NamedTuple)
 	gen = inputs["RESOURCES"]
 	G = inputs["G"]
+	MultiStage = setup["MultiStage"]
 
 	sco2turbine = 1
 	ALLAM_CYCLE_LOX = inputs["ALLAM_CYCLE_LOX"]
@@ -306,7 +329,9 @@ function write_capacity_benders(path::AbstractString, inputs::Dict, setup::Dict,
 		if i in inputs["RET_CAP_CHARGE"]
 			retcapcharge[i] = pv(planning_problem[:vRETCAPCHARGE][i])
 		end
-		existingcapcharge[i] = existing_charge_cap_mw(gen[i])
+		# In multi-stage runs the starting capacity is the one carried over from the previous stage
+		existingcapcharge[i] = MultiStage == 1 ? pv(planning_problem[:vEXISTINGCAPCHARGE][i]) :
+							   existing_charge_cap_mw(gen[i])
 	end
 
 	capenergy = zeros(size(inputs["RESOURCE_NAMES"]))
@@ -319,7 +344,8 @@ function write_capacity_benders(path::AbstractString, inputs::Dict, setup::Dict,
 		if i in inputs["RET_CAP_ENERGY"]
 			retcapenergy[i] = pv(planning_problem[:vRETCAPENERGY][i])
 		end
-		existingcapenergy[i] = existing_cap_mwh(gen[i])
+		existingcapenergy[i] = MultiStage == 1 ? pv(planning_problem[:vEXISTINGCAPENERGY][i]) :
+							   existing_cap_mwh(gen[i])
 	end
 	if !isempty(inputs["VRE_STOR"])
 		for i in inputs["VS_STOR"]
@@ -329,11 +355,13 @@ function write_capacity_benders(path::AbstractString, inputs::Dict, setup::Dict,
 			if i in inputs["RET_CAP_STOR"]
 				retcapenergy[i] = pv(planning_problem[:vRETCAPENERGY_VS][i])
 			end
-			existingcapenergy[i] = existing_cap_mwh(gen[i])
+			existingcapenergy[i] = MultiStage == 1 ? pv(planning_problem[:vEXISTINGCAPENERGY_VS][i]) :
+								   existing_cap_mwh(gen[i])
 		end
 	end
 
-	startcap = existing_cap_mw.(gen)
+	startcap = MultiStage == 1 ? [pv(planning_problem[:vEXISTINGCAP][y]) for y in 1:G] :
+			   existing_cap_mw.(gen)
 	endcap = [pv(planning_problem[:eTotalCap][y]) for y in 1:G]
 
 	# Allam cycle LOX uses the sCO2 turbine existing/total capacity
@@ -389,6 +417,80 @@ function write_capacity_benders(path::AbstractString, inputs::Dict, setup::Dict,
 	dfCap = vcat(dfCap, total)
 	write_table(path, "capacity", dfCap)
 	return dfCap
+end
+
+@doc raw"""
+	local_operational_cost_breakdown(inputs, setup, subproblems_local, stage = nothing)
+
+Sum [`operational_cost_breakdown`](@ref) over the subproblems held by the current process (only
+those of `stage`, if given; see [`stage_subproblems`](@ref)).
+Returns `(breakdown, obj)`, where `obj` is the sum of the subproblems' `eObj`, or
+`(nothing, 0.0)` when the process holds no such subproblem.
+"""
+function local_operational_cost_breakdown(inputs::Dict, setup::Dict,
+	subproblems_local::Vector{Dict{Any, Any}}, stage::Union{Int, Nothing} = nothing)
+	selected = stage_subproblems(subproblems_local, stage)
+	isempty(selected) && return (nothing, 0.0)
+	parts = [operational_cost_breakdown(sp[:model], inputs, setup) for sp in selected]
+	obj = sum(value(sp[:model][:eObj]) for sp in selected)
+	return (reduce(add_operational_breakdowns, parts), obj)
+end
+
+@doc raw"""
+	collect_operational_cost_breakdown(inputs, setup, subproblems; stage = nothing)
+
+Sum [`operational_cost_breakdown`](@ref) over all Benders subproblems (only those of `stage`, if
+given), computing each part on the process that holds the subproblem. Returns `(breakdown, obj)`
+as [`local_operational_cost_breakdown`](@ref).
+"""
+function collect_operational_cost_breakdown(inputs::Dict, setup::Dict,
+	subproblems::Vector{Dict{Any, Any}}; stage::Union{Int, Nothing} = nothing)
+	return local_operational_cost_breakdown(inputs, setup, subproblems, stage)
+end
+
+function collect_operational_cost_breakdown(inputs::Dict, setup::Dict,
+	subproblems::DistributedArrays.DArray; stage::Union{Int, Nothing} = nothing)
+	p_id = workers()
+	results = Vector{Any}(undef, length(p_id))
+	@sync for i in eachindex(p_id)
+		@async results[i] = @fetchfrom p_id[i] local_operational_cost_breakdown(inputs, setup,
+			DistributedArrays.localpart(subproblems), stage)
+	end
+	parts = [r[1] for r in results if r[1] !== nothing]
+	return (reduce(add_operational_breakdowns, parts), sum(r[2] for r in results))
+end
+
+@doc raw"""
+	write_costs_benders(path, inputs, setup, planning_problem, planning_sol, subproblems;
+		stage = nothing)
+
+Write `costs.csv` for a Benders run with the same rows and basis as the monolithic
+[`write_costs`](@ref): in a multi-stage run, `costs.csv` is the stage's present value and
+`costs_undiscounted.csv` its undiscounted cash flow.
+
+Investment and fixed costs come from the planning problem evaluated at `planning_sol`, the
+planning solution Benders reported ([`fixed_cost_breakdown`](@ref)); operating costs are summed
+over the subproblems (only those of `stage`, if given), which must have been solved at that same
+solution ([`collect_operational_cost_breakdown`](@ref)).
+"""
+function write_costs_benders(path::AbstractString, inputs::Dict, setup::Dict,
+	planning_problem::Model, planning_sol::NamedTuple,
+	subproblems::Union{Vector{Dict{Any, Any}}, DistributedArrays.DArray};
+	stage::Union{Int, Nothing} = nothing)
+	pv(x) = value(v -> planning_sol.values[name(v)], x)
+	fixed = fixed_cost_breakdown(planning_problem, inputs, setup; val = pv)
+	operational, obj_operational = collect_operational_cost_breakdown(inputs, setup, subproblems;
+		stage = stage)
+	bd = combine_cost_breakdown(fixed, operational;
+		obj = pv(planning_problem[:eObj]) + obj_operational)
+	if bd.multistage
+		write_table(path, "costs",
+			assemble_costs(bd, inputs, setup; basis = :discounted))
+		write_table(path, "costs_undiscounted",
+			assemble_costs(bd, inputs, setup; basis = :undiscounted))
+	else
+		write_table(path, "costs", assemble_costs(bd, inputs, setup; basis = :model))
+	end
 end
 
 @doc raw"""
@@ -992,12 +1094,17 @@ function write_charging_cost_benders(path::AbstractString, inputs::Dict, setup::
 end
 
 @doc raw"""
-    write_capacityfactor_benders(path, inputs, setup, benders_bundle, planning_problem)
+    write_capacityfactor_benders(path, inputs, setup, benders_bundle, planning_problem, planning_sol)
 
 Write capacity factors using power output from subproblems and installed capacity from the planning problem.
+
+Capacities are the planning-problem expressions evaluated at `planning_sol`, the planning solution
+that Benders reported, so they match `capacity.csv` and the dispatch in `benders_bundle`. The last
+solve of the planning-problem model can be a different point.
 """
 function write_capacityfactor_benders(path::AbstractString, inputs::Dict, setup::Dict,
-    benders_bundle::NamedTuple, planning_problem::Model)
+    benders_bundle::NamedTuple, planning_problem::Model, planning_sol::NamedTuple)
+    pv(x) = value(v -> planning_sol.values[name(v)], x)
     gen = inputs["RESOURCES"]
     G = inputs["G"]
     THERM_ALL = inputs["THERM_ALL"]
@@ -1012,7 +1119,7 @@ function write_capacityfactor_benders(path::AbstractString, inputs::Dict, setup:
     df = DataFrame(Resource = inputs["RESOURCE_NAMES"], Zone = zone_id.(gen),
         AnnualSum = zeros(G), Capacity = zeros(G), CapacityFactor = zeros(G))
     df.AnnualSum .= benders_bundle.power * weight .* scale_factor
-    df.Capacity .= value.(planning_problem[:eTotalCap]) .* scale_factor
+    df.Capacity .= [pv(planning_problem[:eTotalCap][y]) for y in 1:G] .* scale_factor
 
     # Co-located VRE-storage: report the VRE component capacity factor (solar/wind generation
     # over solar/wind capacity), matching the monolithic write_capacityfactor. The aggregate
@@ -1029,18 +1136,18 @@ function write_capacityfactor_benders(path::AbstractString, inputs::Dict, setup:
         wind_gen = benders_bundle.vre_stor_wind
         if !isempty(SOLAR)
             df.AnnualSum[SOLAR] .= solar_gen[SOLAR, :] * weight .* scale_factor
-            df.Capacity[SOLAR] .= value.(planning_problem[:eTotalCap_SOLAR][SOLAR]).data .* scale_factor
+            df.Capacity[SOLAR] .= [pv(planning_problem[:eTotalCap_SOLAR][y]) for y in SOLAR] .* scale_factor
         end
         if !isempty(WIND)
             df.AnnualSum[WIND] .= wind_gen[WIND, :] * weight .* scale_factor
-            df.Capacity[WIND] .= value.(planning_problem[:eTotalCap_WIND][WIND]).data .* scale_factor
+            df.Capacity[WIND] .= [pv(planning_problem[:eTotalCap_WIND][y]) for y in WIND] .* scale_factor
         end
         if !isempty(SOLAR_WIND)
             inverter_efficiency = etainverter.(gen[SOLAR_WIND])
             df.AnnualSum[SOLAR_WIND] .= (wind_gen[SOLAR_WIND, :] * weight .* scale_factor) +
                                         (solar_gen[SOLAR_WIND, :] * weight .* scale_factor) .* inverter_efficiency
-            df.Capacity[SOLAR_WIND] .= (value.(planning_problem[:eTotalCap_WIND][SOLAR_WIND]).data .* scale_factor) +
-                                       (value.(planning_problem[:eTotalCap_SOLAR][SOLAR_WIND]).data .* scale_factor) .* inverter_efficiency
+            df.Capacity[SOLAR_WIND] .= ([pv(planning_problem[:eTotalCap_WIND][y]) for y in SOLAR_WIND] .* scale_factor) +
+                                       ([pv(planning_problem[:eTotalCap_SOLAR][y]) for y in SOLAR_WIND] .* scale_factor) .* inverter_efficiency
         end
     end
 
@@ -1241,14 +1348,39 @@ end
 Collect all operational output arrays from solved subproblems into a single `NamedTuple`.
 
 Dispatches to `collect_distributed_output_bundle` when `subproblems` is a `DArray`
-(multi-worker run) or `get_local_output_bundle` otherwise.
+(multi-worker run) or `get_local_output_bundle` otherwise. With `stage`, only that stage's
+subproblems are collected (see [`stage_subproblems`](@ref)).
 """
-function collect_benders_output_bundle(inputs::Dict, setup::Dict, subproblems::Union{Vector{Dict{Any, Any}},DistributedArrays.DArray})
+function collect_benders_output_bundle(inputs::Dict, setup::Dict, subproblems::Union{Vector{Dict{Any, Any}},DistributedArrays.DArray};
+	stage::Union{Int, Nothing} = nothing)
 	if subproblems isa DistributedArrays.DArray
-		return collect_distributed_output_bundle(inputs, setup, subproblems)
+		return collect_distributed_output_bundle(inputs, setup, subproblems; stage = stage)
 	end
 
-	return get_local_output_bundle(inputs, setup, subproblems)
+	return get_local_output_bundle(inputs, setup, stage_subproblems(subproblems, stage))
+end
+
+@doc raw"""
+	stage_subproblems(subproblems_local, stage)
+
+Return the subproblems of multi-stage `stage` among `subproblems_local`, in their original order, or
+all of them when `stage` is `nothing`. In a perfect-foresight multi-stage Benders run the
+subproblems of every stage are solved together, and each one records its stage in `:stage`.
+"""
+stage_subproblems(subproblems_local::Vector{Dict{Any, Any}}, ::Nothing) = subproblems_local
+stage_subproblems(subproblems_local::Vector{Dict{Any, Any}}, stage::Int) =
+	filter(sp -> get(sp, :stage, nothing) == stage, subproblems_local)
+
+@doc raw"""
+	local_output_bundle(inputs, setup, subproblems_local, stage)
+
+[`get_local_output_bundle`](@ref) over the subproblems of `stage` held by the current process, or
+`nothing` when it holds none of them.
+"""
+function local_output_bundle(inputs::Dict, setup::Dict, subproblems_local::Vector{Dict{Any, Any}},
+	stage::Union{Int, Nothing})
+	selected = stage_subproblems(subproblems_local, stage)
+	return isempty(selected) ? nothing : get_local_output_bundle(inputs, setup, selected)
 end
 
 @doc raw"""
@@ -1259,20 +1391,25 @@ Collect and concatenate output bundles from all workers into a single `NamedTupl
 Fetches `get_local_output_bundle` from each worker in parallel, then reduces each
 time-series field with `hcat` (concatenating representative periods along the time axis)
 and each scalar/annual field with `+`.  Returns a single bundle with the same structure
-as `get_local_output_bundle`.
+as `get_local_output_bundle`. With `stage`, only that stage's subproblems are collected, and
+workers that hold none of them are skipped.
 """
-function collect_distributed_output_bundle(inputs::Dict, setup::Dict, subproblems::DistributedArrays.DArray)
+function collect_distributed_output_bundle(inputs::Dict, setup::Dict, subproblems::DistributedArrays.DArray;
+	stage::Union{Int, Nothing} = nothing)
 	p_id = workers()
 	np_id = length(p_id)
-	bundles = Vector{NamedTuple}(undef, np_id)
+	fetched = Vector{Any}(undef, np_id)
 
 	@sync for i in 1:np_id
-		@async bundles[i] = @fetchfrom p_id[i] get_local_output_bundle(
+		@async fetched[i] = @fetchfrom p_id[i] local_output_bundle(
 			inputs,
 			setup,
 			DistributedArrays.localpart(subproblems),
+			stage,
 		)
 	end
+	# Workers that hold none of the selected subproblems return nothing.
+	bundles = [b for b in fetched if b !== nothing]
 
 	power_chunks = [b.power for b in bundles]
 	emission_chunks = [b.emissions_plant for b in bundles]
@@ -1410,9 +1547,11 @@ end
 
 Return the global time-step range corresponding to a single subproblem.
 
-Uses `subproblem[:subproblem_index]` and `inputs["hours_per_subperiod"]` to map local
-time indices `1:local_T` to their position in the full annual time series.  Returns
-`1:local_T` when either field is absent (single-period or non-decomposed case).
+Uses the subproblem's representative period within its stage (`subproblem[:subperiod]`, or
+`subproblem[:subproblem_index]` for subproblems that predate it) and
+`inputs["hours_per_subperiod"]` to map local time indices `1:local_T` to their position in the
+full annual time series.  Returns `1:local_T` when either field is absent (single-period or
+non-decomposed case).
 """
 function _subproblem_time_columns(inputs::Dict, subproblem::Dict{Any, Any}, local_T::Int)
 	if !haskey(subproblem, :subproblem_index) || !haskey(inputs, "hours_per_subperiod")
@@ -1420,7 +1559,8 @@ function _subproblem_time_columns(inputs::Dict, subproblem::Dict{Any, Any}, loca
 	end
 
 	hours_per_subperiod = inputs["hours_per_subperiod"]
-	start_t = (subproblem[:subproblem_index] - 1) * hours_per_subperiod + 1
+	subperiod = get(subproblem, :subperiod, subproblem[:subproblem_index])
+	start_t = (subperiod - 1) * hours_per_subperiod + 1
 	end_t = start_t + local_T - 1
 	return start_t:end_t
 end
@@ -1522,7 +1662,7 @@ function get_local_output_bundle(inputs::Dict, setup::Dict, subproblems_local::V
 	SOLAR_WIND = !isempty(VRE_STOR) ? intersect(inputs["VS_SOLAR"], inputs["VS_WIND"]) : Int[]
 	HYDRO_RES = inputs["HYDRO_RES"]
 	L = inputs["L"]
-	LOSS_LINES = inputs["LOSS_LINES"]
+	LOSS_LINES = get(inputs, "LOSS_LINES", Int[]) # not defined for single-zone cases
 	HAS_FUEL = inputs["HAS_FUEL"]
 	MULTI_FUELS = inputs["MULTI_FUELS"]
 	MAX_NUM_FUELS = get(inputs, "MAX_NUM_FUELS", 0)
@@ -1611,9 +1751,17 @@ function get_local_output_bundle(inputs::Dict, setup::Dict, subproblems_local::V
 				raw_interior = dual.(EP[:cSoCBalInterior][INTERIOR_LOCAL, STOR_ALL])
 				storagedual_subprob[s][STOR_ALL, INTERIOR_LOCAL] .= Matrix{Float64}(raw_interior.data)' ./ omega_local[INTERIOR_LOCAL]'
 			end
+			# Long-duration storage has its own start-of-period balance, linked to the planning
+			# problem, in place of cSoCBalStart (see write_storagedual).
 			if haskey(EP, :cSoCBalStart)
-				raw_start = dual.(EP[:cSoCBalStart][START_LOCAL, STOR_ALL])
-				storagedual_subprob[s][STOR_ALL, START_LOCAL] .= Matrix{Float64}(raw_start.data)' ./ omega_local[START_LOCAL]'
+				START_STOR = intersect(STOR_ALL, axes(EP[:cSoCBalStart])[2])
+				raw_start = dual.(EP[:cSoCBalStart][START_LOCAL, START_STOR])
+				storagedual_subprob[s][START_STOR, START_LOCAL] .= Matrix{Float64}(raw_start.data)' ./ omega_local[START_LOCAL]'
+			end
+			if haskey(EP, :cSoCBalLongDurationStorageStart)
+				STOR_LDS = inputs["STOR_LONG_DURATION"]
+				raw_lds_start = dual.(EP[:cSoCBalLongDurationStorageStart])
+				storagedual_subprob[s][STOR_LDS, START_LOCAL] .= Matrix{Float64}(raw_lds_start.data)' ./ omega_local[START_LOCAL]'
 			end
 		end
 		if subprob_has_duals && !isempty(VRE_STOR) && !isempty(VS_STOR)

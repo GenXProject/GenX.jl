@@ -60,7 +60,13 @@ function run_genx_case!(case::AbstractString, optimizer::Any = HiGHS.Optimizer)
             run_genx_case_benders!(case, mysetup, optimizer)
         end
     else
-        run_genx_case_multistage!(case, mysetup, optimizer)
+        if mysetup["Benders"] == 0
+            run_genx_case_multistage!(case, mysetup, optimizer)
+        else
+            benders_settings_path = get_settings_path(case, "benders_settings.yml")
+            mysetup = merge(mysetup, configure_benders(benders_settings_path))
+            run_genx_case_multistage_benders!(case, mysetup, optimizer)
+        end
     end
 end
 
@@ -229,6 +235,113 @@ function run_genx_case_multistage!(case::AbstractString, mysetup::Dict, optimize
     # Step 5) Write DDP summary outputs
 
     write_multi_stage_outputs(mystats_d, outpath, mysetup, inputs_dict)
+end
+
+@doc raw"""
+    run_genx_case_multistage_benders!(case::AbstractString, mysetup::Dict, optimizer::Any)
+
+Run a multi-stage case (`MultiStage: 1`) with Benders decomposition (`Benders: 1`).
+
+With `Myopic: 1`, each stage is solved as a single-stage Benders problem, starting from the
+capacities reported by the previous stage (`run_myopic_multistage_benders`). With `Myopic: 0`
+(perfect foresight), one Benders run solves all stages together, in place of dual dynamic
+programming (`run_perfect_foresight_multistage_benders`). As for single-stage Benders runs, results
+go to `results_benders` rather than `results`, so they do not overwrite those of a monolithic run of
+the same case: stage results are written to `results_benders/results_p$t`, followed by the usual
+multi-stage summary files.
+
+The staged DC-OPF passes (`RunTransportModel`, `LPTransportHotstart`, `LPDCOPFHotstart`) are
+single-stage only.
+"""
+function run_genx_case_multistage_benders!(case::AbstractString, mysetup::Dict, optimizer::Any)
+    settings_path = get_settings_path(case)
+    mysetup["settings_path"] = settings_path
+    multistage_settings = get_settings_path(case, "multi_stage_settings.yml")
+    mysetup["MultiStageSettingsDict"] = configure_settings_multistage(multistage_settings)
+    settings_d = mysetup["MultiStageSettingsDict"]
+    num_stages = settings_d["NumStages"]
+    myopic = settings_d["Myopic"] == 1
+
+    staged_passes = [k for k in (:RunTransportModel, :LPTransportHotstart, :LPDCOPFHotstart) if mysetup[k]]
+    if !isempty(staged_passes)
+        error("$(join(staged_passes, ", ")) $(length(staged_passes) == 1 ? "is" : "are") not supported " *
+              "for multi-stage runs with Benders. Set $(length(staged_passes) == 1 ? "it" : "them") to false in benders_settings.yml.")
+    end
+
+    ### Cluster time series inputs if necessary and if specified by the user
+    if mysetup["TimeDomainReduction"] == 1
+        tdr_settings = get_settings_path(case, "time_domain_reduction_settings.yml")
+        TDRSettingsDict = YAML.load(open(tdr_settings))
+
+        first_stage_path = joinpath(case, "inputs", "inputs_p1")
+        TDRpath = joinpath(first_stage_path, mysetup["TimeDomainReductionFolder"])
+        system_path = joinpath(first_stage_path, mysetup["SystemFolder"])
+        prevent_doubled_timedomainreduction(system_path)
+        if !time_domain_reduced_files_exist(TDRpath)
+            if TDRSettingsDict["MultiStageConcatenate"] == 0
+                println("Clustering Time Series Data (Individually)...")
+                for stage_id in 1:num_stages
+                    cluster_inputs(case, settings_path, mysetup, stage_id)
+                end
+            else
+                println("Clustering Time Series Data (Grouped)...")
+                cluster_inputs(case, settings_path, mysetup)
+            end
+        else
+            println("Time Series Data Already Clustered.")
+        end
+    end
+
+    ### Load inputs for every stage
+    inputs_dict = Dict()
+    for t in 1:num_stages
+        settings_d["CurStage"] = t
+        inpath_sub = joinpath(case, "inputs", string("inputs_p", t))
+        inputs_dict[t] = load_inputs(mysetup, inpath_sub)
+        inputs_dict[t] = configure_multi_stage_inputs(inputs_dict[t], settings_d,
+            mysetup["NetworkExpansion"])
+        compute_cumulative_min_retirements!(inputs_dict, t)
+    end
+    validate_can_retire_multistage(inputs_dict, num_stages)
+
+    # Every worker must hold at least one subproblem. A myopic run solves one stage at a time with
+    # the same workers, so size the pool for the stage with the fewest representative periods; a
+    # perfect-foresight run solves the subproblems of all stages together.
+    rep_periods = [Int(inputs_dict[t]["REP_PERIOD"]) for t in 1:num_stages]
+    setup_benders_workers!(mysetup, myopic ? minimum(rep_periods) : sum(rep_periods))
+
+    ### Prepare folder for results
+    outpath = joinpath(case, "results_benders")
+    if mysetup["OverwriteResults"] == 1
+        !isdir(outpath) && mkdir(outpath)
+    else
+        outpath = choose_output_dir(outpath)
+        mkdir(outpath)
+    end
+
+    println("Solving Model")
+    if myopic
+        stage_stats = run_myopic_multistage_benders(outpath, inputs_dict, mysetup, optimizer)
+    else
+        stats = run_perfect_foresight_multistage_benders(outpath, inputs_dict, mysetup, optimizer)
+    end
+
+    # Multi-stage summary files. They read the per-stage results; there are no DDP statistics.
+    write_multi_stage_outputs(Dict(), outpath, mysetup, inputs_dict)
+
+    if myopic
+        # A stage's plan is the next stage's starting point, so a failed stage affects every later one.
+        failed = [t for t in 1:num_stages if !stage_stats[t].converged]
+        if !isempty(failed)
+            details = join(["stage $t: $(stage_stats[t].termination_status), gap $(stage_stats[t].gap)"
+                            for t in failed], "; ")
+            @warn "Benders did not converge to ConvTol = $(mysetup[:ConvTol]) at every stage ($details). " *
+                  "Results for these stages and all later ones, and the multi-stage summary files, are not reliable."
+        end
+    elseif !stats.converged
+        @warn "Benders did not converge to ConvTol = $(mysetup[:ConvTol]) ($(stats.termination_status), " *
+              "gap $(stats.gap)). The results of every stage, and the multi-stage summary files, are not reliable."
+    end
 end
 
 function run_genx_case_benders!(case::AbstractString, mysetup::Dict, optimizer::Any = HiGHS.Optimizer)

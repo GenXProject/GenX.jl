@@ -18,6 +18,16 @@ Modules = [GenX]
 Pages = ["benders_utility.jl"]
 ```
 
+## Multi-Stage Runs
+```@docs
+GenX.run_genx_case_multistage_benders!
+```
+
+```@autodocs
+Modules = [GenX]
+Pages = ["benders_multistage.jl"]
+```
+
 ## Gurobi Optimizer Helper
 ```@docs
 GenX.benders_gurobi_optimizer

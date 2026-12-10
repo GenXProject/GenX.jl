@@ -252,15 +252,12 @@ end
 
 Operational inverter helper for VRE-STOR resources.
 
-Initializes `eInverterExport[y,t]` and, in multistage runs, constrains existing
-inverter-capacity variables to input data:
-
-```math
-vEXISTINGDCCAP_y = \overline{\Delta}^{existing,dc}_y
-```
-
-The inverter export limit is enforced in `vre_stor!` via
+Initializes `eInverterExport[y,t]`. The inverter export limit is enforced in `vre_stor!` via
 `eInverterExport[y,t] <= eTotalCap_DC[y]`.
+
+In multistage runs, the constraint fixing the existing inverter capacity to the input data
+(`cExistingCapDC`) is built with the other inverter capacity terms in
+`investment_discharge_vre_stor!`.
 """
 function inverter_vre_stor!(EP::Model, inputs::Dict, setup::Dict)
     println("VRE-STOR Inverter Module")
@@ -269,25 +266,9 @@ function inverter_vre_stor!(EP::Model, inputs::Dict, setup::Dict)
 
     T = inputs["T"]
     DC = inputs["VS_DC"]
-    NEW_CAP_DC = inputs["NEW_CAP_DC"]
-    RET_CAP_DC = inputs["RET_CAP_DC"]
-    gen = inputs["RESOURCES"]
-    gen_VRE_STOR = gen.VreStorage
-
-    MultiStage = setup["MultiStage"]
-
-    by_rid(rid, sym) = by_rid_res(rid, sym, gen_VRE_STOR)
 
     # Inverter exports expression
     @expression(EP, eInverterExport[y in DC, t = 1:T], JuMP.AffExpr())
-
-    ### CONSTRAINTS ###
-    # Constraint 0: Existing capacity variable is equal to existing capacity specified in the input file
-    if MultiStage == 1
-        @constraint(EP,
-            cExistingCapDC[y in DC],
-            EP[:vEXISTINGDCCAP][y]==by_rid(y, :existing_cap_inverter_mw))
-    end
 end
 
 @doc raw"""
@@ -433,8 +414,6 @@ function stor_vre_stor!(EP::Model, inputs::Dict, setup::Dict)
     hours_per_subperiod = inputs["hours_per_subperiod"]     # total number of hours per subperiod
     rep_periods = inputs["REP_PERIOD"]
 
-    MultiStage = setup["MultiStage"]
-
     by_rid(rid, sym) = by_rid_res(rid, sym, gen_VRE_STOR)
 
     ### STOR VARIABLES ###
@@ -460,9 +439,6 @@ function stor_vre_stor!(EP::Model, inputs::Dict, setup::Dict)
     end)
     vCAPENERGY_VS = EP[:vCAPENERGY_VS]
     vRETCAPENERGY_VS = EP[:vRETCAPENERGY_VS]
-    if MultiStage == 1
-        vEXISTINGCAPENERGY_VS = EP[:vEXISTINGCAPENERGY_VS]
-    end
     ### EXPRESSIONS ###
     eExistingCapEnergy_VS = EP[:eExistingCapEnergy_VS]
 

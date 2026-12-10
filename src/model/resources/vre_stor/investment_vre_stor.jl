@@ -169,6 +169,13 @@ function investment_discharge_vre_stor!(EP::Model, inputs::Dict, setup::Dict)
             add_to_expression!(EP[:eObj], eTotalCFixDC)
         end
 
+        # Constraint: Existing capacity variable is equal to existing capacity specified in the input file
+        if MultiStage == 1
+            @constraint(EP,
+                cExistingCapDC[y in DC],
+                EP[:vEXISTINGDCCAP][y]==by_rid(y, :existing_cap_inverter_mw))
+        end
+
         # Constraints: Retirements and capacity additions
         # Cannot retire more capacity than existing capacity for VRE-STOR technologies
         @constraint(EP, cMaxRet_DC[y = RET_CAP_DC], vRETDCCAP[y]<=eExistingCapDC[y])
@@ -762,12 +769,12 @@ function investment_charge_vre_stor!(EP::Model, inputs::Dict, setup::Dict)
         # DEV NOTE: This constraint may be violated in some cases where Existing_Charge_Cap_MW is >= Max_Charge_Cap_MWh and lead to infeasabilty
         @constraint(EP,
             cVreStorMaxCapDischargeDC[y in MAX_DC_DISCHARGE],
-            eTotalCapDischarge_DC[y]<=by_rid(y, :Max_Cap_Discharge_DC_MW))
+            eTotalCapDischarge_DC[y]<=by_rid(y, :max_cap_discharge_dc_mw))
         # Constraint on minimum discharge DC capacity (if applicable) [set input to -1 if no constraint on minimum discharge capacity]
         # DEV NOTE: This constraint may be violated in some cases where Existing_Charge_Cap_MW is <= Min_Charge_Cap_MWh and lead to infeasabilty
         @constraint(EP,
             cVreStorMinCapDischargeDC[y in MIN_DC_DISCHARGE],
-            eTotalCapDischarge_DC[y]>=by_rid(y, :Min_Cap_Discharge_DC_MW))        
+            eTotalCapDischarge_DC[y]>=by_rid(y, :min_cap_discharge_dc_mw))
     end
 
     if !isempty(VS_ASYM_DC_CHARGE)
@@ -842,7 +849,7 @@ function investment_charge_vre_stor!(EP::Model, inputs::Dict, setup::Dict)
         if MultiStage == 1
             @constraint(EP,
                 cExistingCapChargeDC[y in VS_ASYM_DC_CHARGE],
-                EP[:vEXISTINGCAPCHARGEDC][y]==by_rid(y, :Existing_Cap_Charge_DC_MW))
+                EP[:vEXISTINGCAPCHARGEDC][y]==by_rid(y, :existing_cap_charge_dc_mw))
         end
 
         # Constraints 1: Retirements and capacity additions

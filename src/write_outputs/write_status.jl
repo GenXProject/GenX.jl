@@ -34,7 +34,9 @@ the run: the planning problem is repeatedly re-solved and only the algorithm's b
 how the decomposition terminated.  The status is therefore derived from the Benders bounds and
 the stopping criteria in `setup`:
 
-  - `MOI.OPTIMAL` if the final relative gap `(UB - LB) / |LB|` is within `setup[:ConvTol]`
+  - `MOI.OPTIMAL` if the magnitude of the final relative gap `(UB - LB) / |LB|` is within
+    `setup[:ConvTol]`. A larger negative gap, with the upper bound below the lower bound, is not
+    convergence: it means the bounds are invalid.
   - `MOI.TIME_LIMIT` if the elapsed CPU time reached `setup[:MaxCpuTime]`
   - `MOI.ITERATION_LIMIT` if the iteration count reached `setup[:MaxIter]`
   - `MOI.OTHER_LIMIT` otherwise (terminated for some other reason without converging)
@@ -70,7 +72,7 @@ function write_status_benders(path::AbstractString, inputs::Dict, setup::Dict,
 
         # The loop runs k = 0:MaxIter, so length(gap_hist) == MaxIter + 1 means the
         # iteration limit was hit.
-        status = if final_gap <= conv_tol
+        status = if abs(final_gap) <= conv_tol
             MOI.OPTIMAL
         elseif !isempty(cpu_time) && cpu_time[end] >= max_cpu_time
             MOI.TIME_LIMIT
