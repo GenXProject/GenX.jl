@@ -1,5 +1,6 @@
 ###############################################################################
-# Run Example 6 (Three Zones, myopic multi-stage) using Benders decomposition.
+# Run Example 6 (Three Zones, multi-stage) using Benders decomposition.
+# Myopic or perfect foresight, as set by Myopic in settings/multi_stage_settings.yml.
 # Uses Gurobi if available, otherwise falls back to HiGHS.
 ###############################################################################
 

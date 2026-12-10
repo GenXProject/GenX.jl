@@ -13,8 +13,14 @@ default to enabled when the key is absent.
 
 If the planning problem has no solver values (e.g. the algorithm did not converge),
 only the status file and convergence CSV are written and the function returns early.
+
+In a perfect-foresight multi-stage run, one Benders run solves every stage: `stage` then selects
+the subproblems whose results are written, and `planning_problem` must have that stage's
+objects registered under their usual names (see [`activate_stage!`](@ref)). Warnings about the run
+as a whole are then given with stage 1 only.
 """
-function write_benders_output(benders_results::NamedTuple, outpath::AbstractString, setup::Dict, inputs::Dict, planning_problem::Model, subproblems::Union{Vector{Dict{Any, Any}},DistributedArrays.DArray})
+function write_benders_output(benders_results::NamedTuple, outpath::AbstractString, setup::Dict, inputs::Dict, planning_problem::Model, subproblems::Union{Vector{Dict{Any, Any}},DistributedArrays.DArray};
+	stage::Union{Int, Nothing} = nothing)
 	output_settings_d = get(setup, "WriteOutputsSettingsDict", Dict{String, Bool}())
 	mkpath(outpath)
 	if setup["OutputFullTimeSeries"] == 1
@@ -34,8 +40,12 @@ function write_benders_output(benders_results::NamedTuple, outpath::AbstractStri
 	if haskey(benders_results, :termination_status)
 		dfConv.Status = vcat([string(benders_results.termination_status)], fill("", max(length(LB_hist) - 1, 0)))
 	end
-	
-	@warn """
+
+	# A perfect-foresight run writes every stage from one Benders run: warn about the run once,
+	# with its first stage.
+	warn_about_run = something(stage, 1) == 1
+
+	warn_about_run && @warn """
 	Planning-problem dual outputs (subsidy revenue, CO2 cap prices) are not written for Benders.
 	These shadow prices from the incumbent planning solution may not be reliably recoverable
 	from the master problem. If you have questions or comments regarding this, please open an issue.
@@ -63,7 +73,7 @@ function write_benders_output(benders_results::NamedTuple, outpath::AbstractStri
 	end
 
 	# A large negative gap means the upper bound fell below the lower bound, so the bounds are invalid.
-	if abs(gap_hist[end]) > setup[:ConvTol]
+	if warn_about_run && abs(gap_hist[end]) > setup[:ConvTol]
 		@warn "Benders decomposition did not converge to the requested tolerance $(setup[:ConvTol]). Final gap was: $(gap_hist[end])"
 	end
 
@@ -79,7 +89,7 @@ function write_benders_output(benders_results::NamedTuple, outpath::AbstractStri
 		return nothing
 	end
 
-	benders_bundle = collect_benders_output_bundle(inputs, setup, subproblems)
+	benders_bundle = collect_benders_output_bundle(inputs, setup, subproblems; stage = stage)
 
 	# Full cost breakdown (first-stage from planning_sol + operational from the subproblems).
 	# Multi-stage runs write costs.csv and costs_undiscounted.csv, on the same basis and with the
@@ -87,7 +97,7 @@ function write_benders_output(benders_results::NamedTuple, outpath::AbstractStri
 	if get(output_settings_d, "WriteCosts", true)
 		if setup["MultiStage"] == 1
 			write_costs_benders(outpath, inputs, setup, planning_problem,
-				benders_results.planning_sol, subproblems)
+				benders_results.planning_sol, subproblems; stage = stage)
 		else
 			write_planning_problem_costs(outpath, inputs, setup, benders_results, planning_problem, benders_bundle)
 		end
@@ -399,46 +409,49 @@ function write_capacity_benders(path::AbstractString, inputs::Dict, setup::Dict,
 end
 
 @doc raw"""
-	local_operational_cost_breakdown(inputs, setup, subproblems_local)
+	local_operational_cost_breakdown(inputs, setup, subproblems_local, stage = nothing)
 
-Sum [`operational_cost_breakdown`](@ref) over the subproblems held by the current process.
+Sum [`operational_cost_breakdown`](@ref) over the subproblems held by the current process (only
+those of `stage`, if given; see [`stage_subproblems`](@ref)).
 Returns `(breakdown, obj)`, where `obj` is the sum of the subproblems' `eObj`, or
-`(nothing, 0.0)` when the process holds no subproblem.
+`(nothing, 0.0)` when the process holds no such subproblem.
 """
 function local_operational_cost_breakdown(inputs::Dict, setup::Dict,
-	subproblems_local::Vector{Dict{Any, Any}})
-	isempty(subproblems_local) && return (nothing, 0.0)
-	parts = [operational_cost_breakdown(sp[:model], inputs, setup) for sp in subproblems_local]
-	obj = sum(value(sp[:model][:eObj]) for sp in subproblems_local)
+	subproblems_local::Vector{Dict{Any, Any}}, stage::Union{Int, Nothing} = nothing)
+	selected = stage_subproblems(subproblems_local, stage)
+	isempty(selected) && return (nothing, 0.0)
+	parts = [operational_cost_breakdown(sp[:model], inputs, setup) for sp in selected]
+	obj = sum(value(sp[:model][:eObj]) for sp in selected)
 	return (reduce(add_operational_breakdowns, parts), obj)
 end
 
 @doc raw"""
-	collect_operational_cost_breakdown(inputs, setup, subproblems)
+	collect_operational_cost_breakdown(inputs, setup, subproblems; stage = nothing)
 
-Sum [`operational_cost_breakdown`](@ref) over all Benders subproblems, computing each part on
-the process that holds the subproblem. Returns `(breakdown, obj)` as
-[`local_operational_cost_breakdown`](@ref).
+Sum [`operational_cost_breakdown`](@ref) over all Benders subproblems (only those of `stage`, if
+given), computing each part on the process that holds the subproblem. Returns `(breakdown, obj)`
+as [`local_operational_cost_breakdown`](@ref).
 """
 function collect_operational_cost_breakdown(inputs::Dict, setup::Dict,
-	subproblems::Vector{Dict{Any, Any}})
-	return local_operational_cost_breakdown(inputs, setup, subproblems)
+	subproblems::Vector{Dict{Any, Any}}; stage::Union{Int, Nothing} = nothing)
+	return local_operational_cost_breakdown(inputs, setup, subproblems, stage)
 end
 
 function collect_operational_cost_breakdown(inputs::Dict, setup::Dict,
-	subproblems::DistributedArrays.DArray)
+	subproblems::DistributedArrays.DArray; stage::Union{Int, Nothing} = nothing)
 	p_id = workers()
 	results = Vector{Any}(undef, length(p_id))
 	@sync for i in eachindex(p_id)
 		@async results[i] = @fetchfrom p_id[i] local_operational_cost_breakdown(inputs, setup,
-			DistributedArrays.localpart(subproblems))
+			DistributedArrays.localpart(subproblems), stage)
 	end
 	parts = [r[1] for r in results if r[1] !== nothing]
 	return (reduce(add_operational_breakdowns, parts), sum(r[2] for r in results))
 end
 
 @doc raw"""
-	write_costs_benders(path, inputs, setup, planning_problem, planning_sol, subproblems)
+	write_costs_benders(path, inputs, setup, planning_problem, planning_sol, subproblems;
+		stage = nothing)
 
 Write `costs.csv` for a Benders run with the same rows and basis as the monolithic
 [`write_costs`](@ref): in a multi-stage run, `costs.csv` is the stage's present value and
@@ -446,15 +459,17 @@ Write `costs.csv` for a Benders run with the same rows and basis as the monolith
 
 Investment and fixed costs come from the planning problem evaluated at `planning_sol`, the
 planning solution Benders reported ([`fixed_cost_breakdown`](@ref)); operating costs are summed
-over the subproblems, which must have been solved at that same solution
-([`collect_operational_cost_breakdown`](@ref)).
+over the subproblems (only those of `stage`, if given), which must have been solved at that same
+solution ([`collect_operational_cost_breakdown`](@ref)).
 """
 function write_costs_benders(path::AbstractString, inputs::Dict, setup::Dict,
 	planning_problem::Model, planning_sol::NamedTuple,
-	subproblems::Union{Vector{Dict{Any, Any}}, DistributedArrays.DArray})
+	subproblems::Union{Vector{Dict{Any, Any}}, DistributedArrays.DArray};
+	stage::Union{Int, Nothing} = nothing)
 	pv(x) = value(v -> planning_sol.values[name(v)], x)
 	fixed = fixed_cost_breakdown(planning_problem, inputs, setup; val = pv)
-	operational, obj_operational = collect_operational_cost_breakdown(inputs, setup, subproblems)
+	operational, obj_operational = collect_operational_cost_breakdown(inputs, setup, subproblems;
+		stage = stage)
 	bd = combine_cost_breakdown(fixed, operational;
 		obj = pv(planning_problem[:eObj]) + obj_operational)
 	if bd.multistage
@@ -1419,14 +1434,39 @@ end
 Collect all operational output arrays from solved subproblems into a single `NamedTuple`.
 
 Dispatches to `collect_distributed_output_bundle` when `subproblems` is a `DArray`
-(multi-worker run) or `get_local_output_bundle` otherwise.
+(multi-worker run) or `get_local_output_bundle` otherwise. With `stage`, only that stage's
+subproblems are collected (see [`stage_subproblems`](@ref)).
 """
-function collect_benders_output_bundle(inputs::Dict, setup::Dict, subproblems::Union{Vector{Dict{Any, Any}},DistributedArrays.DArray})
+function collect_benders_output_bundle(inputs::Dict, setup::Dict, subproblems::Union{Vector{Dict{Any, Any}},DistributedArrays.DArray};
+	stage::Union{Int, Nothing} = nothing)
 	if subproblems isa DistributedArrays.DArray
-		return collect_distributed_output_bundle(inputs, setup, subproblems)
+		return collect_distributed_output_bundle(inputs, setup, subproblems; stage = stage)
 	end
 
-	return get_local_output_bundle(inputs, setup, subproblems)
+	return get_local_output_bundle(inputs, setup, stage_subproblems(subproblems, stage))
+end
+
+@doc raw"""
+	stage_subproblems(subproblems_local, stage)
+
+Return the subproblems of multi-stage `stage` among `subproblems_local`, in their original order, or
+all of them when `stage` is `nothing`. In a perfect-foresight multi-stage Benders run the
+subproblems of every stage are solved together, and each one records its stage in `:stage`.
+"""
+stage_subproblems(subproblems_local::Vector{Dict{Any, Any}}, ::Nothing) = subproblems_local
+stage_subproblems(subproblems_local::Vector{Dict{Any, Any}}, stage::Int) =
+	filter(sp -> get(sp, :stage, nothing) == stage, subproblems_local)
+
+@doc raw"""
+	local_output_bundle(inputs, setup, subproblems_local, stage)
+
+[`get_local_output_bundle`](@ref) over the subproblems of `stage` held by the current process, or
+`nothing` when it holds none of them.
+"""
+function local_output_bundle(inputs::Dict, setup::Dict, subproblems_local::Vector{Dict{Any, Any}},
+	stage::Union{Int, Nothing})
+	selected = stage_subproblems(subproblems_local, stage)
+	return isempty(selected) ? nothing : get_local_output_bundle(inputs, setup, selected)
 end
 
 @doc raw"""
@@ -1437,20 +1477,25 @@ Collect and concatenate output bundles from all workers into a single `NamedTupl
 Fetches `get_local_output_bundle` from each worker in parallel, then reduces each
 time-series field with `hcat` (concatenating representative periods along the time axis)
 and each scalar/annual field with `+`.  Returns a single bundle with the same structure
-as `get_local_output_bundle`.
+as `get_local_output_bundle`. With `stage`, only that stage's subproblems are collected, and
+workers that hold none of them are skipped.
 """
-function collect_distributed_output_bundle(inputs::Dict, setup::Dict, subproblems::DistributedArrays.DArray)
+function collect_distributed_output_bundle(inputs::Dict, setup::Dict, subproblems::DistributedArrays.DArray;
+	stage::Union{Int, Nothing} = nothing)
 	p_id = workers()
 	np_id = length(p_id)
-	bundles = Vector{NamedTuple}(undef, np_id)
+	fetched = Vector{Any}(undef, np_id)
 
 	@sync for i in 1:np_id
-		@async bundles[i] = @fetchfrom p_id[i] get_local_output_bundle(
+		@async fetched[i] = @fetchfrom p_id[i] local_output_bundle(
 			inputs,
 			setup,
 			DistributedArrays.localpart(subproblems),
+			stage,
 		)
 	end
+	# Workers that hold none of the selected subproblems return nothing.
+	bundles = [b for b in fetched if b !== nothing]
 
 	power_chunks = [b.power for b in bundles]
 	emission_chunks = [b.emissions_plant for b in bundles]
@@ -1588,9 +1633,11 @@ end
 
 Return the global time-step range corresponding to a single subproblem.
 
-Uses `subproblem[:subproblem_index]` and `inputs["hours_per_subperiod"]` to map local
-time indices `1:local_T` to their position in the full annual time series.  Returns
-`1:local_T` when either field is absent (single-period or non-decomposed case).
+Uses the subproblem's representative period within its stage (`subproblem[:subperiod]`, or
+`subproblem[:subproblem_index]` for subproblems that predate it) and
+`inputs["hours_per_subperiod"]` to map local time indices `1:local_T` to their position in the
+full annual time series.  Returns `1:local_T` when either field is absent (single-period or
+non-decomposed case).
 """
 function _subproblem_time_columns(inputs::Dict, subproblem::Dict{Any, Any}, local_T::Int)
 	if !haskey(subproblem, :subproblem_index) || !haskey(inputs, "hours_per_subperiod")
@@ -1598,7 +1645,8 @@ function _subproblem_time_columns(inputs::Dict, subproblem::Dict{Any, Any}, loca
 	end
 
 	hours_per_subperiod = inputs["hours_per_subperiod"]
-	start_t = (subproblem[:subproblem_index] - 1) * hours_per_subperiod + 1
+	subperiod = get(subproblem, :subperiod, subproblem[:subproblem_index])
+	start_t = (subperiod - 1) * hours_per_subperiod + 1
 	end_t = start_t + local_T - 1
 	return start_t:end_t
 end

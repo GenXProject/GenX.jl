@@ -243,14 +243,15 @@ end
 Run a multi-stage case (`MultiStage: 1`) with Benders decomposition (`Benders: 1`).
 
 With `Myopic: 1`, each stage is solved as a single-stage Benders problem, starting from the
-capacities reported by the previous stage (`run_myopic_multistage_benders`). As for single-stage
-Benders runs, results go to `results_benders` rather than `results`, so they do not overwrite those
-of a monolithic run of the same case: stage results are written to `results_benders/results_p$t`
-as each stage is solved, followed by the usual multi-stage summary files.
+capacities reported by the previous stage (`run_myopic_multistage_benders`). With `Myopic: 0`
+(perfect foresight), one Benders run solves all stages together, in place of dual dynamic
+programming (`run_perfect_foresight_multistage_benders`). As for single-stage Benders runs, results
+go to `results_benders` rather than `results`, so they do not overwrite those of a monolithic run of
+the same case: stage results are written to `results_benders/results_p$t`, followed by the usual
+multi-stage summary files.
 
-Perfect foresight (`Myopic: 0`) is not yet available with Benders; without Benders it is solved
-by dual dynamic programming. The staged DC-OPF passes (`RunTransportModel`,
-`LPTransportHotstart`, `LPDCOPFHotstart`) are single-stage only.
+The staged DC-OPF passes (`RunTransportModel`, `LPTransportHotstart`, `LPDCOPFHotstart`) are
+single-stage only.
 """
 function run_genx_case_multistage_benders!(case::AbstractString, mysetup::Dict, optimizer::Any)
     settings_path = get_settings_path(case)
@@ -259,11 +260,8 @@ function run_genx_case_multistage_benders!(case::AbstractString, mysetup::Dict, 
     mysetup["MultiStageSettingsDict"] = configure_settings_multistage(multistage_settings)
     settings_d = mysetup["MultiStageSettingsDict"]
     num_stages = settings_d["NumStages"]
+    myopic = settings_d["Myopic"] == 1
 
-    if settings_d["Myopic"] == 0
-        error("Benders decomposition is not yet available for perfect-foresight multi-stage runs (Myopic: 0). " *
-              "Set Myopic: 1 to solve each stage with Benders, or Benders: 0 to solve with dual dynamic programming.")
-    end
     staged_passes = [k for k in (:RunTransportModel, :LPTransportHotstart, :LPDCOPFHotstart) if mysetup[k]]
     if !isempty(staged_passes)
         error("$(join(staged_passes, ", ")) $(length(staged_passes) == 1 ? "is" : "are") not supported " *
@@ -306,9 +304,11 @@ function run_genx_case_multistage_benders!(case::AbstractString, mysetup::Dict, 
     end
     validate_can_retire_multistage(inputs_dict, num_stages)
 
-    # Workers are shared by all stages. Every worker must hold at least one subproblem, so size the
-    # pool for the stage with the fewest representative periods.
-    setup_benders_workers!(mysetup, Int(minimum(inputs_dict[t]["REP_PERIOD"] for t in 1:num_stages)))
+    # Every worker must hold at least one subproblem. A myopic run solves one stage at a time with
+    # the same workers, so size the pool for the stage with the fewest representative periods; a
+    # perfect-foresight run solves the subproblems of all stages together.
+    rep_periods = [Int(inputs_dict[t]["REP_PERIOD"]) for t in 1:num_stages]
+    setup_benders_workers!(mysetup, myopic ? minimum(rep_periods) : sum(rep_periods))
 
     ### Prepare folder for results
     outpath = joinpath(case, "results_benders")
@@ -320,19 +320,27 @@ function run_genx_case_multistage_benders!(case::AbstractString, mysetup::Dict, 
     end
 
     println("Solving Model")
-    stage_stats = run_myopic_multistage_benders(outpath, inputs_dict, mysetup, optimizer)
+    if myopic
+        stage_stats = run_myopic_multistage_benders(outpath, inputs_dict, mysetup, optimizer)
+    else
+        stats = run_perfect_foresight_multistage_benders(outpath, inputs_dict, mysetup, optimizer)
+    end
 
-    # Multi-stage summary files. They read the per-stage results; the DDP statistics are empty,
-    # as for monolithic myopic runs.
+    # Multi-stage summary files. They read the per-stage results; there are no DDP statistics.
     write_multi_stage_outputs(Dict(), outpath, mysetup, inputs_dict)
 
-    # A stage's plan is the next stage's starting point, so a failed stage affects every later one.
-    failed = [t for t in 1:num_stages if !stage_stats[t].converged]
-    if !isempty(failed)
-        details = join(["stage $t: $(stage_stats[t].termination_status), gap $(stage_stats[t].gap)"
-                        for t in failed], "; ")
-        @warn "Benders did not converge to ConvTol = $(mysetup[:ConvTol]) at every stage ($details). " *
-              "Results for these stages and all later ones, and the multi-stage summary files, are not reliable."
+    if myopic
+        # A stage's plan is the next stage's starting point, so a failed stage affects every later one.
+        failed = [t for t in 1:num_stages if !stage_stats[t].converged]
+        if !isempty(failed)
+            details = join(["stage $t: $(stage_stats[t].termination_status), gap $(stage_stats[t].gap)"
+                            for t in failed], "; ")
+            @warn "Benders did not converge to ConvTol = $(mysetup[:ConvTol]) at every stage ($details). " *
+                  "Results for these stages and all later ones, and the multi-stage summary files, are not reliable."
+        end
+    elseif !stats.converged
+        @warn "Benders did not converge to ConvTol = $(mysetup[:ConvTol]) ($(stats.termination_status), " *
+              "gap $(stats.gap)). The results of every stage, and the multi-stage summary files, are not reliable."
     end
 end
 
