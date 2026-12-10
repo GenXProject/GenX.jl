@@ -34,21 +34,59 @@ function load_network_data!(setup::Dict, path::AbstractString, inputs_nw::Dict)
     # Topology of the network source-sink matrix
     inputs_nw["pNet_Map"] = load_network_map(network_var, Z, L)
 
-    # Transmission capacity of the network (in MW)
-    inputs_nw["pTrans_Max"] = to_floats(:Line_Max_Flow_MW) / scale_factor  # convert to GW
+    # Transmission capacity of the network (in MW) in the forward direction (Start_Zone to End_Zone)
+    trans_max_mw = to_floats(:Line_Max_Flow_MW)
+    inputs_nw["pTrans_Max"] = trans_max_mw / scale_factor  # convert to GW
+
+    # Optional transmission capacity in the reverse direction (End_Zone to Start_Zone). A missing
+    # column or blank cell means the line has the same capacity in both directions.
+    trans_max_reverse_mw = optional_line_floats(network_var, :Line_Max_Flow_Reverse_MW,
+        trans_max_mw)
+    if any(<(0), trans_max_reverse_mw)
+        error("Network.csv: Line_Max_Flow_Reverse_MW must be non-negative " *
+              "(lines $(findall(<(0), trans_max_reverse_mw))).")
+    end
+    # Transmission expansion adds the same capacity in both directions, so the reverse capacity
+    # of a line is always its forward capacity plus this fixed offset (zero for symmetric lines).
+    inputs_nw["pTrans_Reverse_Offset"] = (trans_max_reverse_mw .- trans_max_mw) / scale_factor
+    # Lines with different capacities in the two directions
+    inputs_nw["ASYMMETRIC_LINES"] = findall(!=(0), inputs_nw["pTrans_Reverse_Offset"])
 
     if setup["Trans_Loss_Segments"] == 1
         # Line percentage Loss - valid for case when modeling losses as a fixed percent of absolute value of power flows
         inputs_nw["pPercent_Loss"] = to_floats(:Line_Loss_Percentage)
+        # Optional loss percentage for flows in the reverse direction; defaults to Line_Loss_Percentage
+        inputs_nw["pPercent_Loss_Reverse"] = optional_line_floats(network_var,
+            :Line_Loss_Percentage_Reverse, inputs_nw["pPercent_Loss"])
+        bad_loss = findall(x -> !(0 <= x < 1), inputs_nw["pPercent_Loss_Reverse"])
+        if !isempty(bad_loss)
+            error("Network.csv: Line_Loss_Percentage_Reverse must be a fraction in [0, 1) " *
+                  "(lines $(bad_loss)).")
+        end
     elseif setup["Trans_Loss_Segments"] >= 2
         # Transmission line voltage (in kV)
         inputs_nw["kV"] = to_floats(:Line_Voltage_kV)
         # Transmission line resistance (in Ohms) - Used when modeling quadratic transmission losses
         inputs_nw["Ohms"] = to_floats(:Line_Resistance_Ohms)
+        if :Line_Loss_Percentage_Reverse in propertynames(network_var) &&
+           any(!ismissing, network_var[!, :Line_Loss_Percentage_Reverse])
+            @warn "Network.csv has a Line_Loss_Percentage_Reverse column, but it is only used " *
+                  "when Trans_Loss_Segments = 1. Quadratic losses (Trans_Loss_Segments >= 2) use " *
+                  "the same resistance in both directions, so this column is ignored."
+        end
     end
 
     ## Inputs for the DC-OPF
     if setup["DC_OPF"] == 1
+        if !isempty(inputs_nw["ASYMMETRIC_LINES"])
+            @warn "DC_OPF = 1 and lines $(inputs_nw["ASYMMETRIC_LINES"]) have a different " *
+                  "Line_Max_Flow_Reverse_MW than Line_Max_Flow_MW. Under DC-OPF, loop flows are " *
+                  "already modeled by the flow-angle relationship, so reverse limits should only " *
+                  "represent direction-dependent constraints that DC-OPF does not capture (for " *
+                  "example stability, voltage or contingency limits). Interface transfer limits " *
+                  "computed from a nodal network already include loop-flow effects and would " *
+                  "double-count them."
+        end
         println("Reading DC-OPF values...")
         # Transmission line voltage (in kV)
         line_voltage_kV = to_floats(:Line_Voltage_kV)
@@ -75,6 +113,9 @@ function load_network_data!(setup::Dict, path::AbstractString, inputs_nw::Dict)
             to_floats(:Line_Max_Reinforcement_MW)) / scale_factor # convert to GW
         inputs_nw["pTrans_Max_Possible"] += inputs_nw["pMax_Line_Reinforcement"]
     end
+    # Maximum possible flow in the reverse direction (expansion is the same in both directions)
+    inputs_nw["pTrans_Max_Possible_Reverse"] = inputs_nw["pTrans_Max_Possible"] .+
+                                               inputs_nw["pTrans_Reverse_Offset"]
 
     # Multi-Stage
     if setup["MultiStage"] == 1 
@@ -99,17 +140,23 @@ function load_network_data!(setup::Dict, path::AbstractString, inputs_nw::Dict)
 
     # Transmission line (between zone) loss coefficient (resistance/voltage^2)
     inputs_nw["pTrans_Loss_Coef"] = zeros(Float64, L)
+    # Loss coefficient for flows in the reverse direction. Only percentage losses can differ by direction.
+    loss_coef_reverse = zeros(Float64, L)
     if setup["Trans_Loss_Segments"] == 1
         inputs_nw["pTrans_Loss_Coef"] = inputs_nw["pPercent_Loss"]
+        loss_coef_reverse = inputs_nw["pPercent_Loss_Reverse"]
     elseif setup["Trans_Loss_Segments"] >= 2
         # If zones are connected, loss coefficient is R/V^2 where R is resistance in Ohms and V is voltage in Volts
         inputs_nw["pTrans_Loss_Coef"] = (inputs_nw["Ohms"] / 10^6) ./
-                                        (inputs_nw["kV"] / 10^3)^2 * scale_factor # 1/GW ***
+                                        (inputs_nw["kV"] / 10^3) .^ 2 * scale_factor # 1/GW ***
+        loss_coef_reverse = inputs_nw["pTrans_Loss_Coef"]
     end
 
     ## Sets and indices for transmission losses and expansion
     inputs_nw["TRANS_LOSS_SEGS"] = setup["Trans_Loss_Segments"] # Number of segments used in piecewise linear approximations quadratic loss functions
-    inputs_nw["LOSS_LINES"] = findall(inputs_nw["pTrans_Loss_Coef"] .!= 0) # Lines for which loss coefficients apply (are non-zero);
+    # Lines for which loss coefficients apply (are non-zero in either direction)
+    inputs_nw["LOSS_LINES"] = findall((inputs_nw["pTrans_Loss_Coef"] .!= 0) .|
+                                      (loss_coef_reverse .!= 0))
 
     if setup["NetworkExpansion"] == 1
         # Discrete discrete-build lines get their own binary build variable (vNEW_TRANS_LINES), so
@@ -157,6 +204,22 @@ function load_network_data!(setup::Dict, path::AbstractString, inputs_nw::Dict)
     println(filename * " Successfully Read!")
 
     return network_var
+end
+
+@doc raw"""
+    optional_line_floats(network_var::DataFrame, col::Symbol, default::Vector{Float64})
+
+Per-line values of an optional `Network.csv` column. Where the column is absent or a cell is
+blank, the value from `default` is used. This lets a single-direction input (for example
+`Line_Max_Flow_MW`) stand in for its reverse-direction counterpart.
+
+Cells are read by line row rather than with `skipmissing`, so a blank cell keeps its position.
+"""
+function optional_line_floats(network_var::DataFrame, col::Symbol, default::Vector{Float64})
+    col in propertynames(network_var) || return copy(default)
+    line_rows = findall(!ismissing, network_var[!, :Network_Lines])
+    vals = network_var[line_rows, col]
+    return [ismissing(v) ? default[i] : Float64(v) for (i, v) in enumerate(vals)]
 end
 
 @doc raw"""
@@ -270,10 +333,19 @@ function expand_discrete_build_lines(network_var::DataFrame)
     end
     orig_index = [p for (p, _) in order]
 
+    # A new discrete line is a new circuit with the same capacity in both directions, so it must
+    # not inherit the corridor's reverse capacity. Widen the column type so it can hold a 0.
+    has_reverse = "Line_Max_Flow_Reverse_MW" in line_cols
+    if has_reverse
+        new_line_data["Line_Max_Flow_Reverse_MW"] = Vector{Union{Missing, Float64}}(
+            new_line_data["Line_Max_Flow_Reverse_MW"])
+    end
+
     # Per-role overrides.
     for (i, (p, role)) in enumerate(order)
         if role == :new
             new_line_data["Line_Max_Flow_MW"][i] = 0
+            has_reverse && (new_line_data["Line_Max_Flow_Reverse_MW"][i] = 0)
             new_line_data["Line_Max_Reinforcement_MW"][i] = size_vals[p]
             new_line_data["Discrete_Build"][i] = 1
         elseif is_discrete_build(p) # residual existing line of an discrete-build corridor
