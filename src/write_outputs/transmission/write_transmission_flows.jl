@@ -38,8 +38,6 @@ function write_transmission_flows(path::AbstractString,
         inputs::Dict,
         setup::Dict,
         EP::Model)
-    # Transmission related values
-    T = inputs["T"]     # Number of time steps (hours)
     # Power flows on transmission lines at each time step
     flow = value.(EP[:vFLOW])
     if setup["ParameterScale"] == 1
@@ -50,22 +48,11 @@ function write_transmission_flows(path::AbstractString,
     corridors, flow = fold_lines_to_corridors(inputs, flow)
     dfFlow = DataFrame(Line = corridors)
 
-    filepath = joinpath(path, "flow.csv")
-    if setup["WriteOutputs"] == "annual"
-        dfFlow.AnnualSum = flow * inputs["omega"]
-        total = DataFrame(["Total" sum(dfFlow.AnnualSum)], [:Line, :AnnualSum])
-        dfFlow = vcat(dfFlow, total)
-        CSV.write(filepath, dfFlow)
-    else # setup["WriteOutputs"] == "full"
-        dfFlow = hcat(dfFlow, DataFrame(flow, :auto))
-        auxNew_Names = [Symbol("Line"); [Symbol("t$t") for t in 1:T]]
-        rename!(dfFlow, auxNew_Names)
-        CSV.write(filepath, dftranspose(dfFlow, false), writeheader = false)
-
-        if setup["OutputFullTimeSeries"] == 1 && setup["TimeDomainReduction"] == 1
-            write_full_time_series_reconstruction(path, setup, dfFlow, "flow")
-            @info("Writing Full Time Series for Transmission Flows")
-        end
-    end
+    # The full time series has no AnnualSum or Total; only the annual file does.
+    annual_only = setup["WriteOutputs"] == "annual"
+    write_timeseries(path, setup,
+        TimeSeriesOutput("flow", dfFlow, flow;
+            annual = annual_only ? annual_sum(flow, inputs) : nothing,
+            total = annual_only, reconstruct = true))
     return nothing
 end

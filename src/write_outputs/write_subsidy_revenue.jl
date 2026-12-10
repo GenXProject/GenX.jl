@@ -98,7 +98,7 @@ function write_subsidy_revenue(path::AbstractString, inputs::Dict, setup::Dict, 
         dfRegSubRevenue.SubsidyRevenue *= ModelScalingFactor^2 #convert from Million US$ to US$
     end
 
-    CSV.write(joinpath(path, "SubsidyRevenue.csv"), dfSubRevenue)
-    CSV.write(joinpath(path, "RegSubsidyRevenue.csv"), dfRegSubRevenue)
+    write_table(path, "SubsidyRevenue", dfSubRevenue)
+    write_table(path, "RegSubsidyRevenue", dfRegSubRevenue)
     return dfSubRevenue, dfRegSubRevenue
 end

@@ -17,13 +17,8 @@ function write_virtual_discharge(path::AbstractString, inputs::Dict, setup::Dict
                          value.(EP[:vCAPRES_charge][STOR_ALL, :].data)) * scale_factor
 
     dfVirtualDischarge = DataFrame(Resource = resources, Zone = zones)
-    dfVirtualDischarge.AnnualSum = virtual_discharge * inputs["omega"]
-
-    filepath = joinpath(path, "virtual_discharge.csv")
-    if setup["WriteOutputs"] == "annual"
-        write_annual(filepath, dfVirtualDischarge)
-    else # setup["WriteOutputs"] == "full"
-        write_fulltimeseries(filepath, virtual_discharge, dfVirtualDischarge)
-    end
+    write_timeseries(path, setup,
+        TimeSeriesOutput("virtual_discharge", dfVirtualDischarge, virtual_discharge;
+            annual = annual_sum(virtual_discharge, inputs), total = true))
     return nothing
 end

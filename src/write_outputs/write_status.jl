@@ -21,7 +21,7 @@ function write_status(path::AbstractString, inputs::Dict, setup::Dict, EP::Model
             Objval = objval, Objbound = objbound,
             FinalMIPGap = final_mip_gap)
     end
-    CSV.write(joinpath(path, "status.csv"), dfStatus)
+    write_table(path, "status", dfStatus)
 end
 
 @doc raw"""
@@ -86,6 +86,6 @@ function write_status_benders(path::AbstractString, inputs::Dict, setup::Dict,
         Objval = objval,
         Objbound = objbound,
         FinalGap = final_gap)
-    CSV.write(joinpath(path, "status.csv"), dfStatus)
+    write_table(path, "status", dfStatus)
     return nothing
 end

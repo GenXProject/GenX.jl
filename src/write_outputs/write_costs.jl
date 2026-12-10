@@ -537,12 +537,12 @@ function write_costs(path::AbstractString, inputs::Dict, setup::Dict, EP::Model)
         # Two views of the same stage. costs.csv is what the objective weighs;
         # the companion file is the cash flow over the stage, with no time
         # value. See [`assemble_costs`](@ref).
-        CSV.write(joinpath(path, "costs.csv"),
+        write_table(path, "costs",
             assemble_costs(bd, inputs, setup; basis = :discounted))
-        CSV.write(joinpath(path, "costs_undiscounted.csv"),
+        write_table(path, "costs_undiscounted",
             assemble_costs(bd, inputs, setup; basis = :undiscounted))
     else
-        CSV.write(joinpath(path, "costs.csv"),
+        write_table(path, "costs",
             assemble_costs(bd, inputs, setup; basis = :model))
     end
 end

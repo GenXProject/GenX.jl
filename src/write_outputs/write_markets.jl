@@ -41,50 +41,22 @@ function write_market(path::AbstractString, inputs::Dict, setup::Dict,
     w = inputs["omega"]
     scale_factor = setup["ParameterScale"] == 1 ? ModelScalingFactor : 1
 
-    # --- 1. Prepare column names for all zones ---
-    buy_cols  = ["Market_Buy_$z"  for z in 1:Z]
-    sell_cols = ["Market_Sell_$z" for z in 1:Z]
-    col_names = vcat(buy_cols, sell_cols)
-    zones     = vcat(1:Z, 1:Z)
+    # Purchases in every zone, then sales
+    names = vcat(["Market_Buy_$z" for z in 1:Z], ["Market_Sell_$z" for z in 1:Z])
+    markets = vcat(Matrix{Float64}(buy), Matrix{Float64}(sell)) .* scale_factor
 
-    # --- 2. Initialize DataFrame ---
-    dfmarkets = DataFrame(
-        Market   = col_names,
-        Zone     = zones,
-        AnnualSum = Vector{Union{Missing, Float64}}(undef, 2Z)
-    )
-
-    # --- 3. Markets matrix for all zones (2Z x T): purchases, then sales ---
-    markets = vcat(Matrix{Float64}(buy), Matrix{Float64}(sell))
-
-    # --- 4. Apply scaling & Compute annual sum (weighted by w) ---
-    markets .*= scale_factor
-    dfmarkets.AnnualSum .= markets * w
-
-    # --- 5. Net purchases across all zones (buy - sell) ---
-    # Written in place of the generic "Total" row, which would add purchases and sales together
-    net_name = "Net_Purchase"
+    # Net purchases across all zones (buy - sell), written as a last row in place of
+    # the generic "Total" row, which would add purchases and sales together
     net_ts = vec(sum(markets[1:Z, :], dims = 1) .- sum(markets[(Z + 1):(2Z), :], dims = 1))
     net_annual = sum(net_ts .* w)
 
-    # --- 6. Write outputs ---
-    filepath = joinpath(path, "market.csv")
-    if setup["WriteOutputs"] == "annual"
-        push!(dfmarkets, [net_name 0 net_annual])
-        CSV.write(filepath, dfmarkets)
-    else
-        col_names = [Symbol("Resource"); Symbol("Zone"); Symbol("AnnualSum");
-                     [Symbol("t$t") for t in 1:T]]
-        dfmarkets = hcat(dfmarkets, DataFrame(markets, :auto))
-        rename!(dfmarkets, col_names)
-        net_row = DataFrame([net_name 0 net_annual permutedims(net_ts)], col_names)
-        dfmarkets = vcat(dfmarkets, net_row)
-        CSV.write(filepath, dftranspose(dfmarkets, false), writeheader = false)
-        if setup["OutputFullTimeSeries"] == 1 && setup["TimeDomainReduction"] == 1
-            write_full_time_series_reconstruction(path, setup, dfmarkets, "market")
-            @info("Writing Full Time Series for markets")
-        end
-    end
+    # The first column has always been labelled "Market" in the annual file and
+    # "Resource" in the full time series.
+    key = setup["WriteOutputs"] == "annual" ? :Market : :Resource
+    index = DataFrame(key => [names; "Net_Purchase"], :Zone => [1:Z; 1:Z; 0])
+    write_timeseries(path, setup,
+        TimeSeriesOutput("market", index, vcat(markets, permutedims(net_ts));
+            annual = [markets * w; net_annual], reconstruct = true))
 
     return nothing
 end

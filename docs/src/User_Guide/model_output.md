@@ -2,6 +2,54 @@
 
 The table below summarizes the units of each output variable reported as part of the various CSV files produced after each model run. The reported units are also provided. If a result file includes time-dependent values, the value will not include the hour weight in it. An annual sum ("AnnualSum") column/row will be provided whenever it is possible (e.g., `emissions.csv`).
 
+## Output formats
+
+By default every output is a CSV file in the results folder. Two settings in `genx_settings.yml` change this:
+
+```yaml
+OutputSink: files        # files (default) | duckdb
+TimeSeriesFormat: csv    # csv (default) | csv.gz | parquet; used when OutputSink is files
+```
+
+| Setting | Time-series outputs | Other outputs |
+| :------ | :------------------ | :------------ |
+| `TimeSeriesFormat: csv` | `power.csv`, ... in the transposed layout described below | CSV |
+| `TimeSeriesFormat: csv.gz` | `power.csv.gz`, ...: the same files, gzip-compressed | CSV |
+| `TimeSeriesFormat: parquet` | `power.parquet` and `power_annual.parquet`, ... in the long layout | CSV |
+| `OutputSink: duckdb` | tables `power` and `power_annual`, ... in the long layout | tables in the same database |
+
+Parquet and DuckDB output both use the DuckDB package, which GenX does not install by default. Install it once with `import Pkg; Pkg.add("DuckDB")` and load it before running GenX:
+
+```julia
+using GenX, HiGHS
+using DuckDB
+run_genx_case!("path/to/case", HiGHS.Optimizer)
+```
+
+### Time-series layouts
+
+Time-series outputs (`power`, `charge`, `storage`, `prices`, `flow`, `emissions`, ...) hold one value per series (a resource, zone, line, ...) and time step.
+
+In the **transposed CSV layout** each series is a column. The first rows identify the series (e.g. `Resource`, then `Zone`), an `AnnualSum` row gives its weighted annual total where that makes sense, and the remaining rows `t1`, `t2`, ... are the time steps. A `Total` column sums the series. With `WriteOutputs: annual`, outputs that have an annual sum are written instead with one row per series and an `AnnualSum` column.
+
+In the **long layout** (Parquet and DuckDB) each output is split into two tables:
+
+- `<name>`: the identifying columns (e.g. `Resource`, `Zone`), a time column and `Value`, with one row per series and time step. The time column is `Time_Index` for hourly outputs, `Rep_Period_Index` for per-representative-period outputs and `Period_Index` for per-modeled-period outputs (`StorageInit`, `StorageEvol`). Not written with `WriteOutputs: annual` for outputs that have an annual sum.
+- `<name>_annual`: the identifying columns and `AnnualSum`, for outputs that have an annual sum.
+
+There is no `Total` row or column; compute totals from the tables. A `time_index` table gives each `Time_Index` its representative period (`Rep_Period_Index`) and weight (`Weight`), so that, for example, the annual sum is `SUM(Value * Weight)` grouped by series.
+
+With time domain reduction and `OutputFullTimeSeries: 1`, the full-year reconstruction is written to the `OutputFullTimeSeriesFolder` folder in the same format. In DuckDB it is a view, `<name>_full`, over the representative-period table, so the full year is not stored twice.
+
+For example, with DuckDB:
+
+```sql
+-- annual generation by zone
+SELECT Zone, SUM(AnnualSum) FROM power_annual GROUP BY Zone;
+-- hourly prices in zone 1
+SELECT Time_Index, Value FROM prices WHERE Zone = 1 ORDER BY Time_Index;
+```
+
 ## 1 Default output files
 
 ### 1.1 capacity.csv

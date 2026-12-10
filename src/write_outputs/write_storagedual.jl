@@ -72,17 +72,7 @@ function write_storagedual(path::AbstractString, inputs::Dict, setup::Dict, EP::
         dual_values *= ModelScalingFactor
     end
 
-    dfStorageDual = hcat(dfStorageDual, DataFrame(dual_values, :auto))
-    rename!(dfStorageDual,
-        [Symbol("Resource"); Symbol("Zone"); [Symbol("t$t") for t in 1:T]])
-
-    CSV.write(joinpath(path, "storagebal_duals.csv"),
-        dftranspose(dfStorageDual, false),
-        header = false)
-
-    if setup["OutputFullTimeSeries"] == 1 && setup["TimeDomainReduction"] == 1
-        write_full_time_series_reconstruction(
-            path, setup, dfStorageDual, "storagebal_duals")
-        @info("Writing Full Time Series for Storage Duals")
-    end
+    write_timeseries(path, setup,
+        TimeSeriesOutput("storagebal_duals", dfStorageDual, dual_values;
+            reconstruct = true))
 end

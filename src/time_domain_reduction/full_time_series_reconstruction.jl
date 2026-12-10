@@ -13,26 +13,8 @@ Internal function for performing the reconstruction. This function returns a Dat
 """
 function full_time_series_reconstruction(
         path::AbstractString, setup::Dict, DF::DataFrame)
-    if setup["MultiStage"] == 1
-        dirs = splitpath(path)
-        case = joinpath(dirs[.!occursin.("result", dirs)])  # Get the case folder without the "results" folder(s)
-        cur_stage = setup["MultiStageSettingsDict"]["CurStage"]
-        TDRpath = joinpath(case, "inputs", string("inputs_p", cur_stage),
-            setup["TimeDomainReductionFolder"])
-    else
-        case = dirname(path)
-        TDRpath = joinpath(case, setup["TimeDomainReductionFolder"])
-    end
-    # Read Period map file Period_map.csv
-    Period_map = CSV.read(joinpath(TDRpath, "Period_map.csv"), DataFrame)
+    Period_map, TimestepsPerRepPeriod, WeightTotal = tdr_period_map(path, setup)
 
-    # Read time domain reduction settings file time_domain_reduction_settings.yml
-    myTDRsetup = YAML.load(open(joinpath(
-        case, "settings/time_domain_reduction_settings.yml")))
-
-    # Define Timesteps per Representative Period and Weight Total
-    TimestepsPerRepPeriod = myTDRsetup["TimestepsPerRepPeriod"]
-    WeightTotal = myTDRsetup["WeightTotal"]
     # Calculate the number of total periods the original time series was split into (will usually be 52)
     numPeriods = floor(Int, WeightTotal / TimestepsPerRepPeriod)
 
@@ -68,4 +50,51 @@ function full_time_series_reconstruction(
     new_rows[!, 1] = ["t$t" for t in (WeightTotal - end_diff):WeightTotal]
     reconDF = [reconDF; new_rows]
     return reconDF
+end
+
+"""
+    tdr_period_map(path::AbstractString, setup::Dict)
+
+Read the time domain reduction period map for the results folder `path`.
+Returns `(Period_map, TimestepsPerRepPeriod, WeightTotal)`.
+"""
+function tdr_period_map(path::AbstractString, setup::Dict)
+    if setup["MultiStage"] == 1
+        dirs = splitpath(path)
+        case = joinpath(dirs[.!occursin.("result", dirs)])  # Get the case folder without the "results" folder(s)
+        cur_stage = setup["MultiStageSettingsDict"]["CurStage"]
+        TDRpath = joinpath(case, "inputs", string("inputs_p", cur_stage),
+            setup["TimeDomainReductionFolder"])
+    else
+        case = dirname(path)
+        TDRpath = joinpath(case, setup["TimeDomainReductionFolder"])
+    end
+    # Read Period map file Period_map.csv
+    Period_map = CSV.read(joinpath(TDRpath, "Period_map.csv"), DataFrame)
+
+    # Read time domain reduction settings file time_domain_reduction_settings.yml
+    myTDRsetup = YAML.load(open(joinpath(
+        case, "settings/time_domain_reduction_settings.yml")))
+    return Period_map, myTDRsetup["TimestepsPerRepPeriod"], myTDRsetup["WeightTotal"]
+end
+
+"""
+    full_year_time_steps(Period_map, TimestepsPerRepPeriod, WeightTotal)
+
+For each hour of the full year, the modeled time step that represents it.
+Each period takes the hours of its representative period; hours left over
+after the last whole period repeat the final hours of the year.
+"""
+function full_year_time_steps(Period_map::DataFrame, TimestepsPerRepPeriod::Integer,
+        WeightTotal::Integer)
+    H = TimestepsPerRepPeriod
+    numPeriods = floor(Int, WeightTotal / H)
+    steps = Int[]
+    for i in 1:numPeriods
+        index = Period_map[i, "Rep_Period_Index"]
+        append!(steps, (H * (index - 1) + 1):(H * index))
+    end
+    leftover = WeightTotal - length(steps)
+    append!(steps, steps[(end - leftover + 1):end])
+    return steps
 end

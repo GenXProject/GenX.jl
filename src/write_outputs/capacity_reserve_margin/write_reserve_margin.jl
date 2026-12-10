@@ -4,6 +4,6 @@ function write_reserve_margin(path::AbstractString, setup::Dict, EP::Model)
         temp_ResMar = temp_ResMar * ModelScalingFactor # Convert from MillionUS$/GWh to US$/MWh
     end
     dfResMar = DataFrame(temp_ResMar, :auto)
-    CSV.write(joinpath(path, "ReserveMargin.csv"), dfResMar)
+    write_table(path, "ReserveMargin", dfResMar)
     return nothing
 end

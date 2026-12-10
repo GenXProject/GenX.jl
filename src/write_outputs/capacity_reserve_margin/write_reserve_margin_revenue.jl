@@ -91,6 +91,6 @@ function write_reserve_margin_revenue(path::AbstractString,
         dfResRevenue = hcat(dfResRevenue, DataFrame([tempresrev], [Symbol("CapRes_$i")]))
     end
     dfResRevenue.AnnualSum = annual_sum
-    CSV.write(joinpath(path, "ReserveMarginRevenue.csv"), dfResRevenue)
+    write_table(path, "ReserveMarginRevenue", dfResRevenue)
     return dfResRevenue
 end

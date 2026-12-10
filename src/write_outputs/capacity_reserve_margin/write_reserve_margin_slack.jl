@@ -13,18 +13,13 @@ function write_reserve_margin_slack(path::AbstractString,
         dfResMar_slack.Penalty .*= ModelScalingFactor^2 # Convert Million $ to $
     end
 
-    if setup["WriteOutputs"] == "annual"
-        CSV.write(joinpath(path, "ReserveMargin_slack_and_penalties.csv"), dfResMar_slack)
-    else     # setup["WriteOutputs"] == "full"
-        temp_ResMar_slack = value.(EP[:vCapResSlack])
-        if setup["ParameterScale"] == 1
-            temp_ResMar_slack .*= ModelScalingFactor # Convert GW to MW
-        end
-        dfResMar_slack = hcat(dfResMar_slack,
-            DataFrame(temp_ResMar_slack, [Symbol("t$t") for t in 1:T]))
-        CSV.write(joinpath(path, "ReserveMargin_slack_and_penalties.csv"),
-            dftranspose(dfResMar_slack, false),
-            writeheader = false)
+    temp_ResMar_slack = value.(EP[:vCapResSlack])
+    if setup["ParameterScale"] == 1
+        temp_ResMar_slack .*= ModelScalingFactor # Convert GW to MW
     end
+    # AnnualSum and Penalty are per-constraint attributes, not a weighted sum of the slack
+    write_timeseries(path, setup,
+        TimeSeriesOutput("ReserveMargin_slack_and_penalties", dfResMar_slack,
+            temp_ResMar_slack; nkeys = 1, annual_layout = true))
     return nothing
 end

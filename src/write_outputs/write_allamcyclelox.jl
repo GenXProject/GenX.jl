@@ -113,7 +113,7 @@ function write_allam_capacity(path::AbstractString, inputs::Dict, setup::Dict, E
 	)
 
 	dfCapAllam = vcat(dfCapAllam, total_allam)
-	CSV.write(joinpath(path,"capacity_allam_cycle_lox.csv"), dfCapAllam)
+	write_table(path, "capacity_allam_cycle_lox", dfCapAllam)
 
 	# also write the vOutput_AllamcycleLOX, vLOX_in, vLOX_out
 end
@@ -182,5 +182,5 @@ function write_allam_output(path::AbstractString, inputs::Dict, setup::Dict, EP:
                    Array(gox)]
 
 	final_allam = permutedims(DataFrame(hcat(Array(dfAllam_output), allamoutput), :auto))
-    CSV.write(joinpath(path,"output_allam_cycle_lox.csv"), final_allam, writeheader = false)
+    write_table(path, "output_allam_cycle_lox", final_allam, header = false)
 end

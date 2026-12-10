@@ -65,6 +65,6 @@ function write_esr_revenue(path::AbstractString,
         end
     end
     dfESRRev.Total = sum(eachcol(dfESRRev[:, 6:(nESR + 5)]))
-    CSV.write(joinpath(path, "ESR_Revenue.csv"), dfESRRev)
+    write_table(path, "ESR_Revenue", dfESRRev)
     return dfESRRev
 end

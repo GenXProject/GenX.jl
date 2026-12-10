@@ -26,12 +26,11 @@ function write_co2_emissions_plant(path::AbstractString,
     emissions_plant = value.(EP[:eEmissionsByPlant])
     emissions_plant *= scale_factor
 
-    df = DataFrame(Resource = resources,
-        Zone = zones,
-        AnnualSum = zeros(G))
-    df.AnnualSum .= emissions_plant * weight
+    df = DataFrame(Resource = resources, Zone = zones)
 
-    write_temporal_data(df, emissions_plant, path, setup, "emissions_plant")
+    write_timeseries(path, setup,
+        TimeSeriesOutput("emissions_plant", df, emissions_plant;
+            annual = emissions_plant * weight, total = true, reconstruct = true))
     return nothing
 end
 
@@ -45,17 +44,15 @@ function write_co2_capture_plant(path::AbstractString, inputs::Dict, setup::Dict
     weight = inputs["omega"]
     scale_factor = setup["ParameterScale"] == 1 ? ModelScalingFactor : 1
 
-    df = DataFrame(Resource = resources,
-        Zone = zones,
-        AnnualSum = zeros(length(CCS)))
     if !isempty(CCS)
         emissions_captured_plant = value.(EP[:eEmissionsCaptureByPlant]).data
         emissions_captured_plant *= scale_factor
 
-        df.AnnualSum .= emissions_captured_plant * weight
-
-        write_temporal_data(
-            df, emissions_captured_plant, path, setup, "captured_emissions_plant")
+        df = DataFrame(Resource = resources, Zone = zones)
+        write_timeseries(path, setup,
+            TimeSeriesOutput("captured_emissions_plant", df, emissions_captured_plant;
+                annual = emissions_captured_plant * weight, total = true,
+                reconstruct = true))
     end
     return nothing
 end

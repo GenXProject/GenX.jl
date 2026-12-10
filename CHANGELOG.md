@@ -32,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Markets in time domain reduction: `Market_price.csv` and `Market_emissions.csv` are written to the TDR folder for the representative periods, and `ClusterMarketPrices: 1` in `time_domain_reduction_settings.yml` uses the market prices when clustering.
 - Markets in Benders decomposition: each subproblem gets its own hours of the market series, import CO2 counts in the subperiod CO2 cap, the lower bound on each subproblem's cost allows for sales revenue, and the Benders outputs include market costs, `market.csv` and market rows in `power_balance.csv`. `MarketDualFlow: 0` is rejected with Benders.
 - New example system `example_systems/13_three_zones_w_markets/`, in which Massachusetts trades with an external market, monolithic test `test/test_markets.jl` (purchase and sale limits, import CO2, cost rows, `market.csv` and the market rows of `power_balance.csv`), and Benders test case `test/benders/13_three_zones_w_markets/`.
+- New `TimeSeriesFormat` setting to write time-series outputs as gzipped CSV
+(`csv.gz`) or Parquet (`parquet`, long layout).
+- New `OutputSink` setting to write all outputs as tables in one DuckDB
+database (`duckdb`). Parquet and DuckDB output come from an optional package
+extension that loads with `using DuckDB`.
 
 ### Changed
 - `write_costs` split into `cost_breakdown`, which attributes each cost term to a resource, and `assemble_costs`, which applies scaling and builds the table. System totals and zone columns are now derived from one attribution rather than accumulated independently, so the zone columns sum to the `Total` column by construction. This is groundwork for multi-stage cost discounting.
@@ -40,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed support for Julia 1.6-1.8
 - Removed support for Julia 1.9 (minimum is now Julia 1.10, the LTS release)
 - Updated tests to run with a Project.toml so we can specify HiGHS version to avoid test hanging
+- All time-series outputs are now written through one function,
+`write_timeseries`, from a `TimeSeriesOutput`, and other output tables through
+`write_table`. Default CSV output is unchanged.
 
 ### Fixed
 - Corrected investment and operational constraints in `allamcyclelox.jl` that caused incorrect capacity accounting for the Allam Cycle with LOX storage resource type.

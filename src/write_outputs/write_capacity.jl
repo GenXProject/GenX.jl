@@ -151,7 +151,7 @@ function write_capacity(path::AbstractString, inputs::Dict, setup::Dict, EP::Mod
         EndChargeCap = sum(dfCap[!, :EndChargeCap]))
 
     dfCap = vcat(dfCap, total)
-    CSV.write(joinpath(path, "capacity.csv"), dfCap)
+    write_table(path, "capacity", dfCap)
 
     if !isempty(ALLAM_CYCLE_LOX)
         @info "Capacity output for Allam Cycle LOX resources that is included in the capacity.csv file is for the sCO2Turbine in an Allam Cycle LOX resource."

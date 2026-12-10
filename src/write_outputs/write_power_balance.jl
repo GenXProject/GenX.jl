@@ -36,8 +36,7 @@ function write_power_balance(path::AbstractString, inputs::Dict, setup::Dict, EP
     L = length(Com_list)
     Com_idx = Dict(Com_list[i] => i for i in 1:L)
     dfPowerBalance = DataFrame(BalanceComponent = repeat(Com_list, outer = Z),
-        Zone = repeat(1:Z, inner = L),
-        AnnualSum = zeros(L * Z))
+        Zone = repeat(1:Z, inner = L))
     powerbalance = zeros(Z * L, T) # following the same style of power/charge/storage/nse
     for z in 1:Z
         # Row of component `c` for the current zone
@@ -106,26 +105,8 @@ function write_power_balance(path::AbstractString, inputs::Dict, setup::Dict, EP
     if setup["ParameterScale"] == 1
         powerbalance *= ModelScalingFactor
     end
-    dfPowerBalance.AnnualSum .= powerbalance * inputs["omega"]
-
-    if setup["WriteOutputs"] == "annual"
-        CSV.write(joinpath(path, "power_balance.csv"), dfPowerBalance)
-    else # setup["WriteOutputs"] == "full"
-        dfPowerBalance = hcat(dfPowerBalance, DataFrame(powerbalance, :auto))
-        auxNew_Names = [Symbol("BalanceComponent");
-                        Symbol("Zone");
-                        Symbol("AnnualSum");
-                        [Symbol("t$t") for t in 1:T]]
-        rename!(dfPowerBalance, auxNew_Names)
-        CSV.write(joinpath(path, "power_balance.csv"),
-            dftranspose(dfPowerBalance, false),
-            writeheader = false)
-
-        if setup["OutputFullTimeSeries"] == 1 && setup["TimeDomainReduction"] == 1
-            write_full_time_series_reconstruction(
-                path, setup, dfPowerBalance, "power_balance")
-            @info("Writing Full Time Series for Power Balance")
-        end
-    end
+    write_timeseries(path, setup,
+        TimeSeriesOutput("power_balance", dfPowerBalance, powerbalance;
+            annual = annual_sum(powerbalance, inputs), reconstruct = true))
     return nothing
 end

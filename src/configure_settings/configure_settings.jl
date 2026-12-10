@@ -19,6 +19,8 @@ function default_settings()
         "TimeDomainReductionFolder" => "TDR_results",
         "OutputFullTimeSeries" => 0,
         "OutputFullTimeSeriesFolder" => "Full_TimeSeries",
+        "OutputSink" => "files",
+        "TimeSeriesFormat" => "csv",
         "ModelingToGenerateAlternatives" => 0,
         "ModelingtoGenerateAlternativeSlack" => 0.1,
         "MGAAnnualGeneration" => 0,
@@ -82,6 +84,13 @@ function validate_settings!(settings::Dict{Any, Any})
     # make WriteOutputs setting lowercase and check for valid value
     settings["WriteOutputs"] = lowercase(settings["WriteOutputs"])
     @assert settings["WriteOutputs"] ∈ ["annual", "full"]
+
+    settings["OutputSink"] = lowercase(string(settings["OutputSink"]))
+    settings["OutputSink"] ∈ OUTPUT_SINKS ||
+        error("OutputSink must be one of $(join(OUTPUT_SINKS, ", ")); got $(settings["OutputSink"])")
+    settings["TimeSeriesFormat"] = lowercase(string(settings["TimeSeriesFormat"]))
+    settings["TimeSeriesFormat"] ∈ TIMESERIES_FORMATS ||
+        error("TimeSeriesFormat must be one of $(join(TIMESERIES_FORMATS, ", ")); got $(settings["TimeSeriesFormat"])")
 
     if "OperationWrapping" in keys(settings)
         @warn """The behavior of the TimeDomainReduction and OperationWrapping
