@@ -146,6 +146,21 @@ run_genx_case!("path/to/case", HiGHS.Optimizer)
 Note that the stabilization/regularization scheme used in MacroEnergySolvers.jl is turned on when StabParam is greater than zero. For the regularization scheme to work, the planning problem solver must use an interior point method without crossover. Stabilization is a process in Benders where the master problem can choose less extreme solutions that are on the interior of the feasible set (see [Pecci and Jenkins](https://ieeexplore.ieee.org/abstract/document/10829583)). A challenge of Benders is that, especially at early iterations, the master problem chooses solutions that result in high costs in the subproblems (e.g., at the first iteration, Benders typically chooses to build nothing in the planning level because it is trying to minimize cost without knowledge of the operations) which results in poor cuts. The stabilization scheme generally allows the master to choose solutions that are less extreme and can result in stronger cuts early on.
 
 
+### Benders with Multi-Stage Planning
+
+`Benders: 1` can be combined with `MultiStage: 1` for myopic runs (`Myopic: 1` in `multi_stage_settings.yml`, see [Multi-stage setup](@ref)). Each stage is solved as its own single-stage Benders problem: a planning problem over that stage's investment decisions and one operational subproblem per representative period. When a stage is solved, the end-of-stage capacities of the plan Benders reported become the existing capacities of the next stage, and its new and retired capacities feed the next stage's endogenous retirements. The subproblems receive the carried-over capacity through linking variables.
+
+The settings work as in a single-stage run, with one `benders_settings.yml` and one pair of `[solver_name]_benders_*_settings.yml` files for the whole case. `ConvTol`, `MaxIter` and `MaxCpuTime` apply to each stage separately. With `Distributed: true`, the worker pool is shared by all stages and sized for the stage with the fewest representative periods, since every worker must hold at least one subproblem. `ConvergenceTolerance` in `multi_stage_settings.yml` is not used, as it belongs to dual dynamic programming, and neither is `WriteIntermittentOutputs`, since each stage's results are always written as soon as it is solved.
+
+Results are written to `results_benders/results_p$t` as each stage is solved, followed by the usual multi-stage summary files in `results_benders`. Unlike single-stage Benders runs, each stage writes `costs.csv` and `costs_undiscounted.csv`, with the same rows and basis as a monolithic multi-stage run, instead of `planning_problem_costs.csv`. As in monolithic multi-stage runs, prices, time weights, energy revenue and charging costs are not written.
+
+Each stage is only solved to within `ConvTol`, and the next stage starts from that plan, so differences from a monolithic myopic run can build up across stages. A stage that does not converge does not stop the run: its plan is still carried forward, so GenX warns at that stage and again at the end of the run, listing the stages concerned, and `status.csv` for that stage is not `OPTIMAL`. Results for those stages and all later ones should not be relied on. A stage that ends without finding any feasible plan raises an error, since it leaves nothing to carry forward.
+
+The following are not available, and raise an error:
+
+- Perfect foresight (`Myopic: 0`) with Benders. Perfect-foresight runs use dual dynamic programming, with `Benders: 0`.
+- The staged DC-OPF passes (`RunTransportModel`, `LPTransportHotstart`, `LPDCOPFHotstart`).
+
 ### Long-Duration Energy Storage (LDES) Feasibility Slacks
 
 When the problem is decomposed in time, the inter-period linkage that couples the storage state-of-charge across representative periods is handled at the master level, while each subproblem only sees a single representative period. Given the storage boundary conditions passed down from the master, an individual subproblem can be infeasible which would break the generation of optimality cuts and force the algorithm to rely on feasibility cuts. To guarantee that every subproblem is always feasible (relatively complete recourse), GenX adds penalized slack variables to the LDES constraints via the `lds_slack!` function.

@@ -28,6 +28,8 @@ function discharge_capacity_decisions!(EP::Model, inputs::Dict, setup::Dict)
     COMMIT = inputs["COMMIT"] # Set of all resources eligible for unit commitment
     RETROFIT_CAP = inputs["RETROFIT_CAP"]  # Set of all resources being retrofitted
 
+    MultiStage = setup["MultiStage"]
+
     # Resources whose capacity is built in integer multiples of Cap_Size: either unit
     # commitment resources or resources flagged for integer (discrete) capacity builds.
     # For these, capacity accounting scales vCAP/vRETCAP by Cap_Size.
@@ -97,8 +99,21 @@ function discharge_capacity_decisions!(EP::Model, inputs::Dict, setup::Dict)
     # Being retrofitted capacity of resource y
     @variable(EP, vRETROFITCAP[y in RETROFIT_CAP]>=0)
 
+    # In multi-stage runs, existing capacity is the capacity carried over from the previous stage.
+    # It is a variable with the same name as in the planning problem, so each subproblem receives
+    # it as a linking variable fixed to the planning problem's value. There is no constraint pinning
+    # it to the input here: that constraint (cExistingCap*) lives in the planning problem. The same
+    # holds for every vEXISTING* variable and for vTRANSMAX below.
+    if MultiStage == 1
+        @variable(EP, vEXISTINGCAP[y = 1:G]>=0)
+    end
+
     ### Expressions ###
-    @expression(EP, eExistingCap[y in 1:G], existing_cap_mw(gen[y]))
+    if MultiStage == 1
+        @expression(EP, eExistingCap[y in 1:G], vEXISTINGCAP[y])
+    else
+        @expression(EP, eExistingCap[y in 1:G], existing_cap_mw(gen[y]))
+    end
 
     @expression(EP, eTotalCap[y in 1:G],
         if y in intersect(NEW_CAP, RET_CAP, RETROFIT_CAP) # Resources eligible for new capacity, retirements and being retrofitted
@@ -146,6 +161,8 @@ function storage_capacity_decisions!(EP::Model, inputs::Dict, setup::Dict)
     NEW_CAP_ENERGY = inputs["NEW_CAP_ENERGY"] # Set of all storage resources eligible for new energy capacity
     RET_CAP_ENERGY = inputs["RET_CAP_ENERGY"] # Set of all storage resources eligible for energy capacity retirements
 
+    MultiStage = setup["MultiStage"]
+
     ### Variables ###
 
     ## Energy storage reservoir capacity (MWh capacity) built/retired for storage with variable power to energy ratio (STOR=1 or STOR=2)
@@ -156,10 +173,19 @@ function storage_capacity_decisions!(EP::Model, inputs::Dict, setup::Dict)
     # Retired energy capacity of resource "y" from existing capacity
     @variable(EP, vRETCAPENERGY[y in RET_CAP_ENERGY]>=0)
 
+    # Multi-stage existing capacity: a linking variable, see discharge_capacity_decisions!
+    if MultiStage == 1
+        @variable(EP, vEXISTINGCAPENERGY[y in STOR_ALL]>=0)
+    end
+
     ### Expressions ###
 
-    @expression(EP, eExistingCapEnergy[y in STOR_ALL], existing_cap_mwh(gen[y]))
-    
+    if MultiStage == 1
+        @expression(EP, eExistingCapEnergy[y in STOR_ALL], vEXISTINGCAPENERGY[y])
+    else
+        @expression(EP, eExistingCapEnergy[y in STOR_ALL], existing_cap_mwh(gen[y]))
+    end
+
     @expression(EP, eTotalCapEnergy[y in STOR_ALL],
         if (y in intersect(NEW_CAP_ENERGY, RET_CAP_ENERGY))
             eExistingCapEnergy[y] + EP[:vCAPENERGY][y] - EP[:vRETCAPENERGY][y]
@@ -188,11 +214,19 @@ function storage_capacity_decisions!(EP::Model, inputs::Dict, setup::Dict)
         # Retired charge capacity of resource "y" from existing capacity
         @variable(EP, vRETCAPCHARGE[y in RET_CAP_CHARGE]>=0)
 
+        if MultiStage == 1
+            @variable(EP, vEXISTINGCAPCHARGE[y in STOR_ASYMMETRIC]>=0)
+        end
+
         ### Expressions ###
-    
-        @expression(EP,
-            eExistingCapCharge[y in STOR_ASYMMETRIC],
-            existing_charge_cap_mw(gen[y]))
+
+        if MultiStage == 1
+            @expression(EP, eExistingCapCharge[y in STOR_ASYMMETRIC], vEXISTINGCAPCHARGE[y])
+        else
+            @expression(EP,
+                eExistingCapCharge[y in STOR_ASYMMETRIC],
+                existing_charge_cap_mw(gen[y]))
+        end
 
         @expression(EP, eTotalCapCharge[y in STOR_ASYMMETRIC],
             if (y in intersect(NEW_CAP_CHARGE, RET_CAP_CHARGE))
@@ -212,6 +246,7 @@ function transmission_capacity_decisions!(EP::Model, inputs::Dict, setup::Dict)
     L = inputs["L"]     # Number of transmission lines
     NetworkExpansion = setup["NetworkExpansion"]
     DiscreteInvestments = setup["DiscreteInvestments"]
+    MultiStage = setup["MultiStage"]
 
     if NetworkExpansion == 1
         # Network lines and zones that are expandable have non-negative maximum reinforcement inputs
@@ -223,6 +258,11 @@ function transmission_capacity_decisions!(EP::Model, inputs::Dict, setup::Dict)
 
     ### Variables ###
 
+    # Multi-stage existing line capacity: a linking variable, see discharge_capacity_decisions!
+    if MultiStage == 1
+        @variable(EP, vTRANSMAX[l = 1:L]>=0)
+    end
+
     if NetworkExpansion == 1
         # Transmission network capacity reinforcements per line
         @variable(EP, vNEW_TRANS_CAP[l in EXPANSION_LINES]>=0)
@@ -232,8 +272,12 @@ function transmission_capacity_decisions!(EP::Model, inputs::Dict, setup::Dict)
     end
 
     ### Expressions ###
-    @expression(EP, eTransMax[l = 1:L], inputs["pTrans_Max"][l])
-    
+    if MultiStage == 1
+        @expression(EP, eTransMax[l = 1:L], vTRANSMAX[l])
+    else
+        @expression(EP, eTransMax[l = 1:L], inputs["pTrans_Max"][l])
+    end
+
     ## Transmission power flow and loss related expressions:
     # Total availabile maximum transmission capacity is the sum of existing maximum transmission capacity plus new transmission capacity
     if NetworkExpansion == 1
@@ -260,7 +304,9 @@ function vre_stor_capacity_decisions!(EP::Model, inputs::Dict, setup::Dict)
     gen = inputs["RESOURCES"]
     
     VRE_STOR = inputs["VRE_STOR"] # Set of VRE-STOR resources
-    # MultiStage = setup["MultiStage"]
+    # Multi-stage existing capacity of each component is a linking variable, see
+    # discharge_capacity_decisions!
+    MultiStage = setup["MultiStage"]
 
     # Make sure to set total cap vars
     gen = inputs["RESOURCES"]
@@ -298,18 +344,14 @@ function vre_stor_capacity_decisions!(EP::Model, inputs::Dict, setup::Dict)
             vDCCAP[y in NEW_CAP_DC] >= 0                            # New installed inverter capacity [MW AC]
         end)
 
-        # DEV NOTES: Add when Multistage is being supported
-        # if MultiStage == 1
-            # @variable(EP, vEXISTINGDCCAP[y in DC]>=0)
-        # end
         ### EXPRESSIONS ###
-        # Multistage existing capacity definition
-        # if MultiStage == 1
-        #     @expression(EP, eExistingCapDC[y in DC], vEXISTINGDCCAP[y])
-        # else
+        if MultiStage == 1
+            @variable(EP, vEXISTINGDCCAP[y in DC]>=0)
+            @expression(EP, eExistingCapDC[y in DC], vEXISTINGDCCAP[y])
+        else
+            @expression(EP, eExistingCapDC[y in DC], by_rid(y, :existing_cap_inverter_mw))
+        end
 
-        @expression(EP, eExistingCapDC[y in DC], by_rid(y, :existing_cap_inverter_mw))
-        # end
         # Total inverter capacity
         NEW_AND_RET_CAP_DC = intersect(NEW_CAP_DC, RET_CAP_DC)
         NEW_NOT_RET_CAP_DC = setdiff(NEW_CAP_DC, RET_CAP_DC)
@@ -335,15 +377,12 @@ function vre_stor_capacity_decisions!(EP::Model, inputs::Dict, setup::Dict)
             vSOLARCAP[y in NEW_CAP_SOLAR] >= 0                            # New installed solar capacity [MW DC]
         end)
 
-        # DEV NOTES: Add when Multistage is being supported
-        # if MultiStage == 1
-        #     @variable(EP, vEXISTINGSOLARCAP[y in SOLAR]>=0)
-        # end
-        # if MultiStage == 1
-        #     @expression(EP, eExistingCapSolar[y in SOLAR], vEXISTINGSOLARCAP[y])
-        # else
-        @expression(EP, eExistingCapSolar[y in SOLAR], by_rid(y, :existing_cap_solar_mw))
-        # end
+        if MultiStage == 1
+            @variable(EP, vEXISTINGSOLARCAP[y in SOLAR]>=0)
+            @expression(EP, eExistingCapSolar[y in SOLAR], vEXISTINGSOLARCAP[y])
+        else
+            @expression(EP, eExistingCapSolar[y in SOLAR], by_rid(y, :existing_cap_solar_mw))
+        end
 
         # Total solar capacity
         NEW_AND_RET_CAP_SOLAR = intersect(NEW_CAP_SOLAR, RET_CAP_SOLAR)
@@ -369,15 +408,12 @@ function vre_stor_capacity_decisions!(EP::Model, inputs::Dict, setup::Dict)
             vWINDCAP[y in NEW_CAP_WIND] >= 0                            # New installed wind capacity [MW AC]
         end)
 
-        # DEV NOTES: Add when Multistage is being supported
-        # if MultiStage == 1
-        #     @variable(EP, vEXISTINGWINDCAP[y in WIND]>=0)
-        # end
-        # if MultiStage == 1
-        #     @expression(EP, eExistingCapWind[y in WIND], vEXISTINGWINDCAP[y])
-        # else
-        @expression(EP, eExistingCapWind[y in WIND], by_rid(y, :existing_cap_wind_mw))
-        # end
+        if MultiStage == 1
+            @variable(EP, vEXISTINGWINDCAP[y in WIND]>=0)
+            @expression(EP, eExistingCapWind[y in WIND], vEXISTINGWINDCAP[y])
+        else
+            @expression(EP, eExistingCapWind[y in WIND], by_rid(y, :existing_cap_wind_mw))
+        end
 
         # Total wind capacity
         NEW_AND_RET_CAP_WIND = intersect(NEW_CAP_WIND, RET_CAP_WIND)
@@ -404,15 +440,12 @@ function vre_stor_capacity_decisions!(EP::Model, inputs::Dict, setup::Dict)
             vRETCAPENERGY_VS[y in RET_CAP_STOR] >= 0           # Energy storage reservoir capacity retired for VRE storage [MWh]
         end)
 
-        # DEV NOTES: Add when Multistage is being supported
-        # if MultiStage == 1
-        #     @variable(EP, vEXISTINGCAPENERGY_VS[y in STOR]>=0)
-        # end
-        # if MultiStage == 1
-        #     @expression(EP, eExistingCapEnergy_VS[y in STOR], vEXISTINGCAPENERGY_VS[y])
-        # else
-        @expression(EP, eExistingCapEnergy_VS[y in STOR], existing_cap_mwh(gen[y]))
-        # end
+        if MultiStage == 1
+            @variable(EP, vEXISTINGCAPENERGY_VS[y in STOR]>=0)
+            @expression(EP, eExistingCapEnergy_VS[y in STOR], vEXISTINGCAPENERGY_VS[y])
+        else
+            @expression(EP, eExistingCapEnergy_VS[y in STOR], existing_cap_mwh(gen[y]))
+        end
 
         # 1. Total storage energy capacity
         NEW_AND_RET_CAP_STOR = intersect(NEW_CAP_STOR, RET_CAP_STOR)
@@ -444,15 +477,12 @@ function vre_stor_capacity_decisions!(EP::Model, inputs::Dict, setup::Dict)
             vELECCAP[y in NEW_CAP_ELEC] >= 0                            # New installed electrolyzer capacity [MW AC]
         end)
 
-        # DEV NOTES: Add when Multistage is being supported
-        # if MultiStage == 1
-        #     @variable(EP, vEXISTINGELECCAP[y in ELEC]>=0)
-        # end
-        # if MultiStage == 1
-        #     @expression(EP, eExistingCapElec[y in ELEC], vEXISTINGELECCAP[y])
-        # else
-        @expression(EP, eExistingCapElec[y in ELEC], by_rid(y, :existing_cap_elec_mw))
-        # end
+        if MultiStage == 1
+            @variable(EP, vEXISTINGELECCAP[y in ELEC]>=0)
+            @expression(EP, eExistingCapElec[y in ELEC], vEXISTINGELECCAP[y])
+        else
+            @expression(EP, eExistingCapElec[y in ELEC], by_rid(y, :existing_cap_elec_mw))
+        end
 
         # Total electrolyzer capacity
         NEW_AND_RET_CAP_ELEC = intersect(NEW_CAP_ELEC, RET_CAP_ELEC)
@@ -512,22 +542,17 @@ function charge_vre_stor_capacity_decisions!(EP::Model, inputs::Dict, setup::Dic
             vRETCAPDISCHARGE_DC[y in RET_CAP_DISCHARGE_DC] >= 0         # Discharge capacity DC component retired for VRE storage [MW]
         end)
 
-        # DEV NOTES: Uncomment when adding Multistage support
-        # if MultiStage == 1
-        #     @variable(EP, vEXISTINGCAPDISCHARGEDC[y in VS_ASYM_DC_DISCHARGE]>=0)
-        # end
-
         ### EXPRESSIONS ###
-        # DEV NOTES: Uncomment when adding Multistage support
-        # if MultiStage == 1
-        #     @expression(EP,
-        #         eExistingCapDischargeDC[y in VS_ASYM_DC_DISCHARGE],
-        #         vEXISTINGCAPDISCHARGEDC[y])
-        # else
-        @expression(EP,
-            eExistingCapDischargeDC[y in VS_ASYM_DC_DISCHARGE],
-            by_rid(y, :existing_cap_discharge_dc_mw))
-        # end
+        if MultiStage == 1
+            @variable(EP, vEXISTINGCAPDISCHARGEDC[y in VS_ASYM_DC_DISCHARGE]>=0)
+            @expression(EP,
+                eExistingCapDischargeDC[y in VS_ASYM_DC_DISCHARGE],
+                vEXISTINGCAPDISCHARGEDC[y])
+        else
+            @expression(EP,
+                eExistingCapDischargeDC[y in VS_ASYM_DC_DISCHARGE],
+                by_rid(y, :existing_cap_discharge_dc_mw))
+        end
 
         # 1. Total storage discharge DC capacity
         NEW_AND_RET_CAP_DISCHARGE_DC = intersect(NEW_CAP_DISCHARGE_DC, RET_CAP_DISCHARGE_DC)
@@ -559,22 +584,17 @@ function charge_vre_stor_capacity_decisions!(EP::Model, inputs::Dict, setup::Dic
             vRETCAPCHARGE_DC[y in RET_CAP_CHARGE_DC] >= 0            # Charge capacity DC component retired for VRE storage [MW]
         end)
 
-        # DEV NOTES: Uncomment when adding Multistage support
-        # if MultiStage == 1
-        #     @variable(EP, vEXISTINGCAPCHARGEDC[y in VS_ASYM_DC_CHARGE]>=0)
-        # end
-
         ### EXPRESSIONS ###
-        # DEV NOTES: Uncomment when adding Multistage support
-        # if MultiStage == 1
-        #     @expression(EP,
-        #         eExistingCapChargeDC[y in VS_ASYM_DC_CHARGE],
-        #         vEXISTINGCAPCHARGEDC[y])
-        # else
-        @expression(EP,
-            eExistingCapChargeDC[y in VS_ASYM_DC_CHARGE],
-            by_rid(y, :existing_cap_charge_dc_mw))
-        # end
+        if MultiStage == 1
+            @variable(EP, vEXISTINGCAPCHARGEDC[y in VS_ASYM_DC_CHARGE]>=0)
+            @expression(EP,
+                eExistingCapChargeDC[y in VS_ASYM_DC_CHARGE],
+                vEXISTINGCAPCHARGEDC[y])
+        else
+            @expression(EP,
+                eExistingCapChargeDC[y in VS_ASYM_DC_CHARGE],
+                by_rid(y, :existing_cap_charge_dc_mw))
+        end
 
         # 1. Total storage charge DC capacity
         NEW_AND_RET_CAP_CHARGE_DC = intersect(NEW_CAP_CHARGE_DC, RET_CAP_CHARGE_DC)
@@ -608,22 +628,17 @@ function charge_vre_stor_capacity_decisions!(EP::Model, inputs::Dict, setup::Dic
             vRETCAPDISCHARGE_AC[y in RET_CAP_DISCHARGE_AC] >= 0         # Discharge capacity AC component retired for VRE storage [MW]
         end)
         
-        # DEV NOTES: Uncomment when adding Multistage support
-        # if MultiStage == 1
-        #     @variable(EP, vEXISTINGCAPDISCHARGEAC[y in VS_ASYM_AC_DISCHARGE]>=0)
-        # end
-
         ### EXPRESSIONS ###
-        # DEV NOTES: Uncomment when adding Multistage support
-        # if MultiStage == 1
-        #     @expression(EP,
-        #         eExistingCapDischargeAC[y in VS_ASYM_AC_DISCHARGE],
-        #         vEXISTINGCAPDISCHARGEAC[y])
-        # else
-        @expression(EP,
-            eExistingCapDischargeAC[y in VS_ASYM_AC_DISCHARGE],
-            by_rid(y, :existing_cap_discharge_ac_mw))
-        # end
+        if MultiStage == 1
+            @variable(EP, vEXISTINGCAPDISCHARGEAC[y in VS_ASYM_AC_DISCHARGE]>=0)
+            @expression(EP,
+                eExistingCapDischargeAC[y in VS_ASYM_AC_DISCHARGE],
+                vEXISTINGCAPDISCHARGEAC[y])
+        else
+            @expression(EP,
+                eExistingCapDischargeAC[y in VS_ASYM_AC_DISCHARGE],
+                by_rid(y, :existing_cap_discharge_ac_mw))
+        end
 
         # 1. Total storage discharge AC capacity
         NEW_AND_RET_CAP_DISCHARGE_AC = intersect(NEW_CAP_DISCHARGE_AC, RET_CAP_DISCHARGE_AC)
@@ -655,22 +670,17 @@ function charge_vre_stor_capacity_decisions!(EP::Model, inputs::Dict, setup::Dic
             vRETCAPCHARGE_AC[y in RET_CAP_CHARGE_AC] >= 0            # Charge capacity AC component retired for VRE storage [MW]
         end)
 
-        # DEV NOTES: Uncomment when adding Multistage support
-        # if MultiStage == 1
-        #     @variable(EP, vEXISTINGCAPCHARGEAC[y in VS_ASYM_AC_CHARGE]>=0)
-        # end
-
         ### EXPRESSIONS ###
-        # DEV NOTES: Uncomment when adding Multistage support
-        # if MultiStage == 1
-        #     @expression(EP,
-        #         eExistingCapChargeAC[y in VS_ASYM_AC_CHARGE],
-        #         vEXISTINGCAPCHARGEAC[y])
-        # else
-        @expression(EP,
-            eExistingCapChargeAC[y in VS_ASYM_AC_CHARGE],
-            by_rid(y, :existing_cap_charge_ac_mw))
-        # end
+        if MultiStage == 1
+            @variable(EP, vEXISTINGCAPCHARGEAC[y in VS_ASYM_AC_CHARGE]>=0)
+            @expression(EP,
+                eExistingCapChargeAC[y in VS_ASYM_AC_CHARGE],
+                vEXISTINGCAPCHARGEAC[y])
+        else
+            @expression(EP,
+                eExistingCapChargeAC[y in VS_ASYM_AC_CHARGE],
+                by_rid(y, :existing_cap_charge_ac_mw))
+        end
 
         # 1. Total storage charge AC capacity
         NEW_AND_RET_CAP_CHARGE_AC = intersect(NEW_CAP_CHARGE_AC, RET_CAP_CHARGE_AC)

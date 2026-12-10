@@ -111,7 +111,7 @@ A separate settings.yml file includes a list of parameters to be specified to fo
 |----------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | NumStages            | The number of model investment planning stages.                                                                                                                    |
 | StageLengths         | A list of lengths of each model stage in years (e.g., [10, 10, 10] for three stages each of length 10). Note that stages could be defined to be of varying length. |
-| Myopic               | 0 = perfect foresight, 1 = myopic model (see above table)                                                                                                          |
+| Myopic               | 0 = perfect foresight, 1 = myopic model (see above table). Myopic models can also be solved with `Benders: 1`, see [Benders Decomposition](@ref).                 |
 | ConvergenceTolerance | The relative optimality gap used for convergence of the dual dynamic programming algorithm. Only required when Myopic = 0                                          |
 | DiscountRate         | The general discount rate: the planner's time value of money, used to discount every cost from stage to stage (the "social discount rate"). Formerly called `WACC`; that name is still accepted but warns, and is a different quantity from the per-resource `WACC` column. |
 | WriteIntermittentOutputs | (valid if Myopic = 1) 0 = do not write intermittent outputs, 1 = write intermittent output. |

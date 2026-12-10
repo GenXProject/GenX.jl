@@ -19,10 +19,13 @@ function _investment_views(scaled, A, P, myopic)
     return annual * A, annual * P
 end
 
-"""Accumulate `value(expr[y])` into `acc[y]` for every `y` in `ids`."""
-function _accumulate!(acc::Vector{Float64}, expr, ids)
+"""
+Accumulate `val(expr[y])` into `acc[y]` for every `y` in `ids`. `val` evaluates a JuMP
+expression; it defaults to `value`, the solved model's value.
+"""
+function _accumulate!(acc::Vector{Float64}, expr, ids, val::Function = value)
     for y in ids
-        acc[y] += value(expr[y])
+        acc[y] += val(expr[y])
     end
     return acc
 end
@@ -49,15 +52,17 @@ cost, so dividing by the annuity factor recovers the annuity. Under myopic it
 holds a single year's annuity, so no division is needed and multiplying by the
 annuity factor *adds back* the payments the myopic objective never saw. That
 add-back is what makes the two modes comparable.
+
+`val` evaluates a JuMP expression; it defaults to `value`, the solved model's value.
 """
 function _accumulate_fixed!(acc, expr, ids, fom_per_unit, cap_expr,
-        ann, model_opexmult, myopic)
+        ann, model_opexmult, myopic, val::Function = value)
     for y in ids
-        total = value(expr[y])
+        total = val(expr[y])
         acc.fix[y] += total
         ann === nothing && continue
 
-        fom_scaled = fom_per_unit(y) * value(cap_expr[y])
+        fom_scaled = fom_per_unit(y) * val(cap_expr[y])
         inv_scaled = total - fom_scaled
         A, P = ann.annuity[y], ann.payment_years[y]
 
@@ -92,9 +97,33 @@ independent accumulations that can drift apart.
 Costs with no per-resource attribution are returned as scalars
 (`unmet_rsv`, `netexp`, `policy_penalty`) or per-zone vectors (`nse`).
 
+The terms are collected in two halves, [`fixed_cost_breakdown`](@ref) (investment
+and fixed costs) and [`operational_cost_breakdown`](@ref) (operating costs), and
+combined with [`combine_cost_breakdown`](@ref). Under Benders decomposition the
+two halves come from different models: the planning problem and the
+operational subproblems.
+
 Returns a `NamedTuple`; see [`assemble_costs`](@ref) for how it becomes a table.
 """
 function cost_breakdown(EP::Model, inputs::Dict, setup::Dict)
+    return combine_cost_breakdown(fixed_cost_breakdown(EP, inputs, setup),
+        operational_cost_breakdown(EP, inputs, setup); obj = value(EP[:eObj]))
+end
+
+@doc raw"""
+    fixed_cost_breakdown(EP::Model, inputs::Dict, setup::Dict; val::Function = value)
+
+The investment and fixed-cost half of [`cost_breakdown`](@ref): fixed costs per
+resource (and, for multi-stage runs, their investment and fixed O&M views), the
+co-located grid-connection memo, network expansion, and the penalties of the
+planning-side policies (minimum and maximum capacity requirements, and the
+multi-stage retrofit lifetime slack).
+
+`val` evaluates a JuMP expression. It defaults to `value`, the solved model's
+value; under Benders decomposition it evaluates the planning problem's
+expressions at the reported planning solution.
+"""
+function fixed_cost_breakdown(EP::Model, inputs::Dict, setup::Dict; val::Function = value)
     gen = inputs["RESOURCES"]
     G = length(gen)
     Z = inputs["Z"]
@@ -103,13 +132,9 @@ function cost_breakdown(EP::Model, inputs::Dict, setup::Dict)
     ALLAM_CYCLE_LOX = inputs["ALLAM_CYCLE_LOX"]
     STOR_ALL = inputs["STOR_ALL"]
     STOR_ASYMMETRIC = inputs["STOR_ASYMMETRIC"]
-    FLEX = inputs["FLEX"]
-    COMMIT = inputs["COMMIT"]
-    CCS = inputs["CCS"]
 
     zeros_G() = zeros(Float64, G)
-    fix, var, fuel, start = zeros_G(), zeros_G(), zeros_G(), zeros_G()
-    co2, h2, grid = zeros_G(), zeros_G(), zeros_G()
+    fix, grid = zeros_G(), zeros_G()
     acc = (fix = fix, fix_fom = zeros_G(),
         fix_inv_A = zeros_G(), fix_inv_P = zeros_G())
     grid_acc = (fix = grid, fix_fom = zeros_G(),
@@ -156,17 +181,156 @@ function cost_breakdown(EP::Model, inputs::Dict, setup::Dict)
     # term, so both are needed here to reproduce it.
     _accumulate_fixed!(acc, EP[:eCFix], 1:G,
         y -> fixed_om_cost_per_mwyr(gen[y]), EP[:eTotalCap],
-        ann(:discharge), model_opexmult, myopic)
+        ann(:discharge), model_opexmult, myopic, val)
     !isempty(STOR_ALL) && _accumulate_fixed!(acc, EP[:eCFixEnergy], STOR_ALL,
         y -> fixed_om_cost_per_mwhyr(gen[y]), EP[:eTotalCapEnergy],
-        ann(:energy), model_opexmult, myopic)
+        ann(:energy), model_opexmult, myopic, val)
     !isempty(STOR_ASYMMETRIC) && _accumulate_fixed!(acc, EP[:eCFixCharge],
         STOR_ASYMMETRIC, y -> fixed_om_cost_charge_per_mwyr(gen[y]),
-        EP[:eTotalCapCharge], ann(:charge), model_opexmult, myopic)
+        EP[:eTotalCapCharge], ann(:charge), model_opexmult, myopic, val)
     if !isempty(ALLAM_CYCLE_LOX)
         # Allam is refused in multi-stage, so it never needs the split.
-        _accumulate!(fix, EP[:eCFix_Allam_Plant], ALLAM_CYCLE_LOX)
+        _accumulate!(fix, EP[:eCFix_Allam_Plant], ALLAM_CYCLE_LOX, val)
     end
+
+    # --- Co-located VRE+storage -------------------------------------------
+    # Each component carries its own fixed-cost expression, indexed in the same
+    # resource-id space as everything else. Their variable O&M is collected in
+    # operational_cost_breakdown.
+    if !isempty(VRE_STOR)
+        vs = gen.VreStorage
+        by_rid(y, sym) = by_rid_res(y, sym, vs)
+        # (expression, id set, per-unit O&M field, capacity expression,
+        #  annuity component). The O&M field and the annuity component differ
+        #  per component, which is why this cannot be a single lookup.
+        fix_components = [
+            (:eCFixDC, "VS_DC", :fixed_om_inverter_cost_per_mwyr, :eTotalCap_DC, :dc),
+            (:eCFixSolar, "VS_SOLAR", :fixed_om_solar_cost_per_mwyr,
+                :eTotalCap_SOLAR, :solar),
+            (:eCFixWind, "VS_WIND", :fixed_om_wind_cost_per_mwyr,
+                :eTotalCap_WIND, :wind),
+            (:eCFixElec, "VS_ELEC", :fixed_om_elec_cost_per_mwyr,
+                :eTotalCap_ELEC, :elec),
+            (:eCFixEnergy_VS, "VS_STOR", :fixed_om_cost_per_mwhyr,
+                :eTotalCap_STOR, :stor_vs),
+            (:eCFixCharge_DC, "VS_ASYM_DC_CHARGE", :fixed_om_cost_charge_dc_per_mwyr,
+                :eTotalCapCharge_DC, :charge_dc),
+            (:eCFixDischarge_DC, "VS_ASYM_DC_DISCHARGE",
+                :fixed_om_cost_discharge_dc_per_mwyr, :eTotalCapDischarge_DC,
+                :discharge_dc),
+            (:eCFixCharge_AC, "VS_ASYM_AC_CHARGE", :fixed_om_cost_charge_ac_per_mwyr,
+                :eTotalCapCharge_AC, :charge_ac),
+            (:eCFixDischarge_AC, "VS_ASYM_AC_DISCHARGE",
+                :fixed_om_cost_discharge_ac_per_mwyr, :eTotalCapDischarge_AC,
+                :discharge_ac)
+        ]
+        for (sym, key, fom_field, cap_sym, ann_key) in fix_components
+            ids = inputs[key]
+            isempty(ids) || _accumulate_fixed!(acc, EP[sym], ids,
+                y -> by_rid(y, fom_field), EP[cap_sym],
+                ann(ann_key), model_opexmult, myopic, val)
+        end
+
+        # Grid connection is a memo row. For a co-located resource eCFix is
+        # entirely the grid-connection cost, since every other component has its
+        # own expression above, so the memo reads eCFix over VRE_STOR rather
+        # than eCGrid. The two are the same wherever both are defined, except
+        # that eCFix scales the investment term by Cap_Size for a resource in
+        # CAP_SIZE_SCALED and eCGrid does not. Reading eCFix keeps the memo
+        # equal to the cFix it is quoting in every configuration.
+        _accumulate_fixed!(grid_acc, EP[:eCFix], VRE_STOR,
+            y -> fixed_om_cost_per_mwyr(gen[y]), EP[:eTotalCap],
+            ann(:discharge), model_opexmult, myopic, val)
+    end
+
+    # Network expansion is a pure investment cost, so it gets the same treatment
+    # as the fixed-cost investment terms but per line rather than per resource.
+    # Unlike those, this component is genuinely absent when network expansion is
+    # off, so it is only looked up when the model has it; asking unconditionally
+    # would trip the missing-component guard on every single-zone case.
+    has_netexp = setup["NetworkExpansion"] == 1 && Z > 1
+    netexp = has_netexp ? val(EP[:eTotalCNetworkExp]) : 0.0
+    netexp_A, netexp_P = netexp, 0.0
+    trans_ann = (multistage && has_netexp) ? ann(:transmission) : nothing
+    if trans_ann !== nothing && netexp != 0.0
+        # Rebuild eTotalCNetworkExp line by line, because each line carries its
+        # own recovery period and cost of capital. EXPANSION_LINES (continuous
+        # reinforcement) and DISCRETE_BUILD_LINES (whole new circuits) are
+        # disjoint by construction, so both have to be walked.
+        acc_A, acc_P = 0.0, 0.0
+        pC = inputs["pC_Line_Reinforcement"]
+        add_line! = function (l, cost)
+            a, p = _investment_views(cost, trans_ann.annuity[l],
+                trans_ann.payment_years[l], myopic)
+            acc_A += a
+            acc_P += p
+        end
+        for l in inputs["EXPANSION_LINES"]
+            add_line!(l, val(EP[:vNEW_TRANS_CAP][l]) * pC[l])
+        end
+        if haskey(EP.obj_dict, :vNEW_TRANS_LINES)
+            for l in get(inputs, "DISCRETE_BUILD_LINES", Int[])
+                add_line!(l, val(EP[:vNEW_TRANS_LINES][l]) *
+                             inputs["Line_Reinforcement_Cap_Size"][l] * pC[l])
+            end
+        end
+        netexp_A, netexp_P = acc_A, acc_P
+    end
+
+    # Penalties of the planning-side policies. The operational ones are in
+    # operational_cost_breakdown.
+    policy_penalty = 0.0
+    for (key, sym) in [("MinCapPriceCap", :eTotalCMinCapSlack),
+        ("MaxCapPriceCap", :eTotalCMaxCapSlack)]
+        haskey(inputs, key) && (policy_penalty += val(EP[sym]))
+    end
+    # vslack_term is gated on the model rather than on an inputs key: it exists
+    # only when a retrofit cluster opts out of contributing to the minimum
+    # retirement requirement.
+    haskey(EP.obj_dict, :vslack_term) && (policy_penalty += val(EP[:vslack_term]))
+
+    return (fix = fix, grid = grid, netexp = netexp, policy_penalty = policy_penalty,
+        # Multi-stage views; zero-filled and unused for single-stage runs.
+        fix_fom = acc.fix_fom,
+        fix_inv_A = acc.fix_inv_A,
+        fix_inv_P = acc.fix_inv_P,
+        grid_fom = grid_acc.fix_fom,
+        grid_inv_A = grid_acc.fix_inv_A,
+        grid_inv_P = grid_acc.fix_inv_P,
+        netexp_A = netexp_A,
+        netexp_P = netexp_P,
+        multistage = multistage,
+        factors = factors)
+end
+
+@doc raw"""
+    operational_cost_breakdown(EP::Model, inputs::Dict, setup::Dict)
+
+The operating-cost half of [`cost_breakdown`](@ref): variable O&M (including the
+capacity-reserve virtual charge/discharge and co-located components), fuel,
+start-up, CO2 sequestration, hydrogen revenue, non-served energy by zone, unmet
+operating reserves, and the penalties of the operational policies.
+
+Each term is summed over the hours of `EP`. Under Benders decomposition `EP` is
+one operational subproblem; the system's operating costs are then the sum over
+subproblems, see [`add_operational_breakdowns`](@ref). `inputs` only supplies
+resource sets and policy flags, so the full-year inputs serve every subproblem.
+"""
+function operational_cost_breakdown(EP::Model, inputs::Dict, setup::Dict)
+    gen = inputs["RESOURCES"]
+    G = length(gen)
+    Z = inputs["Z"]
+
+    VRE_STOR = inputs["VRE_STOR"]
+    ALLAM_CYCLE_LOX = inputs["ALLAM_CYCLE_LOX"]
+    STOR_ALL = inputs["STOR_ALL"]
+    FLEX = inputs["FLEX"]
+    COMMIT = inputs["COMMIT"]
+    CCS = inputs["CCS"]
+
+    zeros_G() = zeros(Float64, G)
+    var, fuel, start = zeros_G(), zeros_G(), zeros_G()
+    co2, h2 = zeros_G(), zeros_G()
 
     # --- Variable costs ----------------------------------------------------
     _accumulate_over_time!(var, EP[:eCVar_out], 1:G)
@@ -204,48 +368,14 @@ function cost_breakdown(EP::Model, inputs::Dict, setup::Dict)
     # --- CO2 sequestration -------------------------------------------------
     !isempty(CCS) && _accumulate!(co2, EP[:ePlantCCO2Sequestration], CCS)
 
-    # --- Co-located VRE+storage -------------------------------------------
-    # Each component carries its own fixed-cost and (where applicable) variable
-    # O&M expression, indexed in the same resource-id space as everything else.
+    # --- Co-located VRE+storage variable O&M -------------------------------
     if !isempty(VRE_STOR)
-        vs = gen.VreStorage
-        by_rid(y, sym) = by_rid_res(y, sym, vs)
-        # (expression, id set, per-unit O&M field, capacity expression,
-        #  annuity component). The O&M field and the annuity component differ
-        #  per component, which is why this cannot be a single lookup.
-        fix_components = [
-            (:eCFixDC, "VS_DC", :fixed_om_inverter_cost_per_mwyr, :eTotalCap_DC, :dc),
-            (:eCFixSolar, "VS_SOLAR", :fixed_om_solar_cost_per_mwyr,
-                :eTotalCap_SOLAR, :solar),
-            (:eCFixWind, "VS_WIND", :fixed_om_wind_cost_per_mwyr,
-                :eTotalCap_WIND, :wind),
-            (:eCFixElec, "VS_ELEC", :fixed_om_elec_cost_per_mwyr,
-                :eTotalCap_ELEC, :elec),
-            (:eCFixEnergy_VS, "VS_STOR", :fixed_om_cost_per_mwhyr,
-                :eTotalCap_STOR, :stor_vs),
-            (:eCFixCharge_DC, "VS_ASYM_DC_CHARGE", :fixed_om_cost_charge_dc_per_mwyr,
-                :eTotalCapCharge_DC, :charge_dc),
-            (:eCFixDischarge_DC, "VS_ASYM_DC_DISCHARGE",
-                :fixed_om_cost_discharge_dc_per_mwyr, :eTotalCapDischarge_DC,
-                :discharge_dc),
-            (:eCFixCharge_AC, "VS_ASYM_AC_CHARGE", :fixed_om_cost_charge_ac_per_mwyr,
-                :eTotalCapCharge_AC, :charge_ac),
-            (:eCFixDischarge_AC, "VS_ASYM_AC_DISCHARGE",
-                :fixed_om_cost_discharge_ac_per_mwyr, :eTotalCapDischarge_AC,
-                :discharge_ac)
-        ]
-        for (sym, key, fom_field, cap_sym, ann_key) in fix_components
-            ids = inputs[key]
-            isempty(ids) || _accumulate_fixed!(acc, EP[sym], ids,
-                y -> by_rid(y, fom_field), EP[cap_sym],
-                ann(ann_key), model_opexmult, myopic)
-        end
-
         # Note the set families differ, and mixing them up silently drops costs.
-        # Fixed costs above are declared over VS_ASYM_*, since only asymmetric
-        # resources have a separately sized charge or discharge capacity to pay
-        # for. Variable O&M below is declared over the broader VS_STOR_* sets,
-        # because every storage resource incurs it whether symmetric or not.
+        # Fixed costs (fixed_cost_breakdown) are declared over VS_ASYM_*, since
+        # only asymmetric resources have a separately sized charge or discharge
+        # capacity to pay for. Variable O&M below is declared over the broader
+        # VS_STOR_* sets, because every storage resource incurs it whether
+        # symmetric or not.
         var_components = [
             (:eCVarOutSolar, "VS_SOLAR"),
             (:eCVarOutWind, "VS_WIND"),
@@ -272,17 +402,6 @@ function cost_breakdown(EP::Model, inputs::Dict, setup::Dict)
             haskey(EP.obj_dict, sym) && !isempty(ids) &&
                 _accumulate_over_time!(var, EP[sym], ids)
         end
-
-        # Grid connection is a memo row. For a co-located resource eCFix is
-        # entirely the grid-connection cost, since every other component has its
-        # own expression above, so the memo reads eCFix over VRE_STOR rather
-        # than eCGrid. The two are the same wherever both are defined, except
-        # that eCFix scales the investment term by Cap_Size for a resource in
-        # CAP_SIZE_SCALED and eCGrid does not. Reading eCFix keeps the memo
-        # equal to the cFix it is quoting in every configuration.
-        _accumulate_fixed!(grid_acc, EP[:eCFix], VRE_STOR,
-            y -> fixed_om_cost_per_mwyr(gen[y]), EP[:eTotalCap],
-            ann(:discharge), model_opexmult, myopic)
     end
 
     # --- Hydrogen revenue (negative cost) ----------------------------------
@@ -316,76 +435,73 @@ function cost_breakdown(EP::Model, inputs::Dict, setup::Dict)
     # --- System-wide terms with no resource attribution -------------------
     unmet_rsv = setup["OperationalReserves"] == 1 ? value(EP[:eTotalCRsvPen]) : 0.0
 
-    # Network expansion is a pure investment cost, so it gets the same treatment
-    # as the fixed-cost investment terms but per line rather than per resource.
-    # Unlike those, this component is genuinely absent when network expansion is
-    # off, so it is only looked up when the model has it; asking unconditionally
-    # would trip the missing-component guard on every single-zone case.
-    has_netexp = setup["NetworkExpansion"] == 1 && Z > 1
-    netexp = has_netexp ? value(EP[:eTotalCNetworkExp]) : 0.0
-    netexp_A, netexp_P = netexp, 0.0
-    trans_ann = (multistage && has_netexp) ? ann(:transmission) : nothing
-    if trans_ann !== nothing && netexp != 0.0
-        # Rebuild eTotalCNetworkExp line by line, because each line carries its
-        # own recovery period and cost of capital. EXPANSION_LINES (continuous
-        # reinforcement) and DISCRETE_BUILD_LINES (whole new circuits) are
-        # disjoint by construction, so both have to be walked.
-        acc_A, acc_P = 0.0, 0.0
-        pC = inputs["pC_Line_Reinforcement"]
-        add_line! = function (l, cost)
-            a, p = _investment_views(cost, trans_ann.annuity[l],
-                trans_ann.payment_years[l], myopic)
-            acc_A += a
-            acc_P += p
-        end
-        for l in inputs["EXPANSION_LINES"]
-            add_line!(l, value(EP[:vNEW_TRANS_CAP][l]) * pC[l])
-        end
-        if haskey(EP.obj_dict, :vNEW_TRANS_LINES)
-            for l in get(inputs, "DISCRETE_BUILD_LINES", Int[])
-                add_line!(l, value(EP[:vNEW_TRANS_LINES][l]) *
-                             inputs["Line_Reinforcement_Cap_Size"][l] * pC[l])
-            end
-        end
-        netexp_A, netexp_P = acc_A, acc_P
-    end
-
+    # Penalties of the operational policies. The planning-side ones are in
+    # fixed_cost_breakdown.
     policy_penalty = 0.0
     for (key, sym) in [("dfCapRes_slack", :eCTotalCapResSlack),
         ("dfESR_slack", :eCTotalESRSlack),
         ("dfCO2Cap_slack", :eCTotalCO2CapSlack),
-        ("MinCapPriceCap", :eTotalCMinCapSlack),
-        ("MaxCapPriceCap", :eTotalCMaxCapSlack),
         ("H2DemandPriceCap", :eTotalCH2DemandSlack),
         ("dfHM_slack", :eCTotalHMSlack)]
         haskey(inputs, key) && (policy_penalty += value(EP[sym]))
     end
-    # Three further penalties are gated on the model rather than on an inputs
-    # key. vslack_term exists only when a retrofit cluster opts out of
-    # contributing to the minimum retirement requirement. eObjSlack and
-    # eObjSlackVreStor penalise long-duration storage slack; note these two
-    # reach the objective via `EP[:eObj] += ...` rather than
-    # `add_to_expression!`, so they do not show up when grepping for the latter.
-    for sym in (:vslack_term, :eObjSlack, :eObjSlackVreStor)
+    # eObjSlack and eObjSlackVreStor penalise long-duration storage slack and are
+    # gated on the model rather than on an inputs key. Note these reach the
+    # objective via `EP[:eObj] += ...` rather than `add_to_expression!`, so they do
+    # not show up when grepping for the latter.
+    for sym in (:eObjSlack, :eObjSlackVreStor)
         haskey(EP.obj_dict, sym) && (policy_penalty += value(EP[sym]))
     end
 
-    return (fix = fix, var = var, fuel = fuel, start = start, co2 = co2, h2 = h2,
-        grid = grid, nse = nse, unmet_rsv = unmet_rsv, netexp = netexp,
-        policy_penalty = policy_penalty, obj = value(EP[:eObj]),
+    return (var = var, fuel = fuel, start = start, co2 = co2, h2 = h2, nse = nse,
+        unmet_rsv = unmet_rsv, policy_penalty = policy_penalty,
         electrolyzer_all = ELECTROLYZER_ALL,
-        has_markets = has_markets, mkt_buy = mkt_buy, mkt_sell = mkt_sell,
-        # Multi-stage views; zero-filled and unused for single-stage runs.
-        fix_fom = acc.fix_fom, 
-        fix_inv_A = acc.fix_inv_A,
-        fix_inv_P = acc.fix_inv_P,
-        grid_fom = grid_acc.fix_fom, 
-        grid_inv_A = grid_acc.fix_inv_A,
-        grid_inv_P = grid_acc.fix_inv_P,
-        netexp_A = netexp_A, 
-        netexp_P = netexp_P,
-        multistage = multistage, 
-        factors = factors)
+        has_markets = has_markets, mkt_buy = mkt_buy, mkt_sell = mkt_sell)
+end
+
+@doc raw"""
+    add_operational_breakdowns(a::NamedTuple, b::NamedTuple)
+
+Sum two [`operational_cost_breakdown`](@ref)s, e.g. of two Benders subproblems.
+"""
+function add_operational_breakdowns(a::NamedTuple, b::NamedTuple)
+    return (var = a.var .+ b.var, fuel = a.fuel .+ b.fuel, start = a.start .+ b.start,
+        co2 = a.co2 .+ b.co2, h2 = a.h2 .+ b.h2, nse = a.nse .+ b.nse,
+        unmet_rsv = a.unmet_rsv + b.unmet_rsv,
+        policy_penalty = a.policy_penalty + b.policy_penalty,
+        electrolyzer_all = a.electrolyzer_all,
+        has_markets = a.has_markets, mkt_buy = a.mkt_buy .+ b.mkt_buy,
+        mkt_sell = a.mkt_sell .+ b.mkt_sell)
+end
+
+@doc raw"""
+    combine_cost_breakdown(fixed::NamedTuple, operational::NamedTuple; obj::Real)
+
+Join a [`fixed_cost_breakdown`](@ref) and an [`operational_cost_breakdown`](@ref)
+into the [`cost_breakdown`](@ref) that [`assemble_costs`](@ref) takes. `obj` is
+the objective-function value quoted as `cTotal` in the model view.
+"""
+function combine_cost_breakdown(fixed::NamedTuple, operational::NamedTuple; obj::Real)
+    return (fix = fixed.fix, var = operational.var, fuel = operational.fuel,
+        start = operational.start, co2 = operational.co2, h2 = operational.h2,
+        grid = fixed.grid, nse = operational.nse, unmet_rsv = operational.unmet_rsv,
+        netexp = fixed.netexp,
+        policy_penalty = fixed.policy_penalty + operational.policy_penalty,
+        obj = obj,
+        electrolyzer_all = operational.electrolyzer_all,
+        has_markets = operational.has_markets,
+        mkt_buy = operational.mkt_buy,
+        mkt_sell = operational.mkt_sell,
+        fix_fom = fixed.fix_fom,
+        fix_inv_A = fixed.fix_inv_A,
+        fix_inv_P = fixed.fix_inv_P,
+        grid_fom = fixed.grid_fom,
+        grid_inv_A = fixed.grid_inv_A,
+        grid_inv_P = fixed.grid_inv_P,
+        netexp_A = fixed.netexp_A,
+        netexp_P = fixed.netexp_P,
+        multistage = fixed.multistage,
+        factors = fixed.factors)
 end
 
 @doc raw"""

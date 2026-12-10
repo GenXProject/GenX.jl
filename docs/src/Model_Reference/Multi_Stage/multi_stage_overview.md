@@ -9,4 +9,6 @@ GenX can be used to study the long-term evolution of the power system across mul
   We refer to this as "myopic" (or shortsighted) mode since the solution does not account for information about future stages in determining investments for a given stage.
   This version is generally more computationally efficient than the deterministic multi-stage expansion with perfect foresight mode.
 
+Myopic runs can also solve each stage with Benders decomposition, see [Benders Decomposition](@ref).
+
 More information on this feature can be found in the section [Multi-stage setup](@ref).
