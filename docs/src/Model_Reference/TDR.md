@@ -12,4 +12,6 @@ GenX.run_timedomainreduction!
 
 ```@docs
 GenX.full_time_series_reconstruction
+GenX.tdr_period_map
+GenX.full_year_time_steps
 ```
