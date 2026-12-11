@@ -8,6 +8,9 @@ function load_network_data!(setup::Dict, path::AbstractString, inputs_nw::Dict)
 
     filename = "Network.csv"
     network_var = load_dataframe(joinpath(path, filename))
+    # Line_Max_Reinforcement_MW is the deprecated name of Line_Max_Stage_Reinforcement_MW.
+    rename_deprecated_column!(network_var, filename,
+        :Line_Max_Stage_Reinforcement_MW, :Line_Max_Reinforcement_MW)
 
     # If there are any discrete-build lines, rebuild the network_var dataframe so that each
     # discrete new line becomes its own row (with its own flow variable downstream). Everything
@@ -69,10 +72,11 @@ function load_network_data!(setup::Dict, path::AbstractString, inputs_nw::Dict)
         # Read between zone network reinforcement costs per peak MW of capacity added
         inputs_nw["pC_Line_Reinforcement"] = to_floats(:Line_Reinforcement_Cost_per_MWyr) /
                                              scale_factor # convert to million $/GW/yr with objective function in millions
-        # Maximum reinforcement allowed in MW
+        # Maximum reinforcement allowed in MW within one stage (the only stage in a
+        # single-stage run). In multi-stage runs, Line_Max_Flow_Possible_MW caps the total.
         #NOTE: values <0 indicate no expansion possible
         inputs_nw["pMax_Line_Reinforcement"] = map(x -> max(0, x),
-            to_floats(:Line_Max_Reinforcement_MW)) / scale_factor # convert to GW
+            to_floats(:Line_Max_Stage_Reinforcement_MW)) / scale_factor # convert to GW
         inputs_nw["pTrans_Max_Possible"] += inputs_nw["pMax_Line_Reinforcement"]
     end
 
@@ -150,7 +154,7 @@ function load_network_data!(setup::Dict, path::AbstractString, inputs_nw::Dict)
         # a negative value - including the residual rows of a from-zero discrete-build corridor - are
         # genuinely excluded (pMax_Line_Reinforcement clamps negatives to 0, which would include them).
         inputs_nw["EXPANSION_LINES"] = setdiff(
-            findall(to_floats(:Line_Max_Reinforcement_MW) .>= 0),
+            findall(to_floats(:Line_Max_Stage_Reinforcement_MW) .>= 0),
             inputs_nw["DISCRETE_BUILD_LINES"])
     end
 
@@ -176,15 +180,15 @@ Returns a tuple `(df, line_map, line_groups)`:
     build-order constraint on identical parallel lines to remove degenerate (symmetric) solutions.
 
 For every line with `Discrete_Build == 1`, the number of discrete new lines is
-`floor(Line_Max_Reinforcement_MW / New_Line_Cap_Size_MW)`, treating `Line_Max_Reinforcement_MW` as
+`floor(Line_Max_Stage_Reinforcement_MW / New_Line_Cap_Size_MW)`, treating `Line_Max_Stage_Reinforcement_MW` as
 the *additional* capacity allowed on top of the existing `Line_Max_Flow_MW`. Each new line is a
 copy of the original line's row except:
   - `Line_Max_Flow_MW` is set to 0 (no pre-existing capacity),
-  - `Line_Max_Reinforcement_MW` is set to `New_Line_Cap_Size_MW` (its own discrete size),
+  - `Line_Max_Stage_Reinforcement_MW` is set to `New_Line_Cap_Size_MW` (its own discrete size),
   - `Discrete_Build` stays 1 (marking it as a discrete buildable line).
 
 The residual "existing" line row keeps its `Line_Max_Flow_MW`, has `Discrete_Build` reset to 0, and
-has `Line_Max_Reinforcement_MW` set negative so it is excluded from continuous expansion (all new
+has `Line_Max_Stage_Reinforcement_MW` set negative so it is excluded from continuous expansion (all new
 capacity comes from the discrete lines instead).
 
 A discrete-build corridor with **no existing capacity** (`Line_Max_Flow_MW == 0`) is the exception:
@@ -215,7 +219,7 @@ function expand_discrete_build_lines(network_var::DataFrame)
     # Per-line values (indexed 1:L_orig) for the columns that drive the split.
     lineval(col) = [network_var[r, col] for r in line_rows]
     ib_vals = lineval(:Discrete_Build)
-    reinf_vals = lineval(:Line_Max_Reinforcement_MW)
+    reinf_vals = lineval(:Line_Max_Stage_Reinforcement_MW)
     flow_vals = lineval(:Line_Max_Flow_MW)
     size_vals = "New_Line_Cap_Size_MW" in cols ? lineval(:New_Line_Cap_Size_MW) :
                 fill(missing, L_orig)
@@ -234,7 +238,7 @@ function expand_discrete_build_lines(network_var::DataFrame)
                 error("Network line $(p) has Discrete_Build = 1 but a missing or non-positive " *
                       "New_Line_Cap_Size_MW. A positive discrete line size is required.")
             end
-            # Line_Max_Reinforcement_MW is the additional capacity allowed on top of the existing
+            # Line_Max_Stage_Reinforcement_MW is the additional capacity allowed on top of the existing
             # Line_Max_Flow_MW, so the number of discrete new lines is that amount divided by the
             # size.
             additional_mw = reinf_vals[p]
@@ -274,13 +278,13 @@ function expand_discrete_build_lines(network_var::DataFrame)
     for (i, (p, role)) in enumerate(order)
         if role == :new
             new_line_data["Line_Max_Flow_MW"][i] = 0
-            new_line_data["Line_Max_Reinforcement_MW"][i] = size_vals[p]
+            new_line_data["Line_Max_Stage_Reinforcement_MW"][i] = size_vals[p]
             new_line_data["Discrete_Build"][i] = 1
         elseif is_discrete_build(p) # residual existing line of an discrete-build corridor
             new_line_data["Discrete_Build"][i] = 0
             # Disable continuous expansion on the existing line; all new capacity now comes from
             # the discrete lines (excluded from EXPANSION_LINES since reinforcement < 0).
-            new_line_data["Line_Max_Reinforcement_MW"][i] = -1
+            new_line_data["Line_Max_Stage_Reinforcement_MW"][i] = -1
         end
     end
     # Renumber Network_Lines sequentially so the values stay 1..new_L.

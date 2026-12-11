@@ -37,7 +37,7 @@ The **input data also differs** — this is not case 10 with a couple of flags f
 The ten corridors split into two expansion modes:
 
 - **Continuous reinforcement** — the six corridors with `Discrete_Build = 0` (lines 1, 3, 5, 6, 9,
-  10). Each may add any amount of capacity from 0 up to its `Line_Max_Reinforcement_MW` limit
+  10). Each may add any amount of capacity from 0 up to its `Line_Max_Stage_Reinforcement_MW` limit
   (300 MW, or 200 MW on line 5) through the standard `NetworkExpansion` variable.
 - **Discrete / integer builds** — the **four** corridors flagged `Discrete_Build = 1`: line 2
   (`BUS4_to_BUS5`), line 4 (`BUS3_to_BUS6`), line 7 (`BUS8_to_BUS2`), and line 8 (`BUS8_to_BUS9`).

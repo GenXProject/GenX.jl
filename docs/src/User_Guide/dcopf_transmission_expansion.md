@@ -71,7 +71,10 @@ that adds MW to the existing capacity of that line:
 ```
 
 This represents *reinforcing an existing corridor* — restringing, reconductoring, upgrading terminal
-equipment — and is a linear decision. The set of eligible lines is those with `Line_Max_Reinforcement_MW >= 0`.
+equipment — and is a linear decision. The set of eligible lines is those with `Line_Max_Stage_Reinforcement_MW >= 0`.
+`Line_Max_Stage_Reinforcement_MW` limits the capacity added to a line within one stage, in single-stage
+and multi-stage runs alike; in multi-stage runs `Line_Max_Flow_Possible_MW` also caps the line's total
+capacity across stages.
 
 ### Discrete New Lines (`Discrete_Build = 1`)
 
@@ -90,11 +93,11 @@ This represents *building physical new circuits*, where you either build a new l
 `Discrete_Build = 1` is rewritten into several rows before the model is built, such that each discrete new addition is added to the internal data as a new line. The number of new lines is the floor of the maximum reinforcement value divied by the new line capacity size:
 
 ```
-n_new = floor(Line_Max_Reinforcement_MW / New_Line_Cap_Size_MW)
+n_new = floor(Line_Max_Stage_Reinforcement_MW / New_Line_Cap_Size_MW)
 ```
 If there is existing capacity defined in the network CSV, this is treated as its own line which cannot have continuous expansion. If the corridor has **no** existing capacity, no such row is created at
 all and the corridor consists solely of its candidate lines (see scenario 5 below for why). Lines marked with `Discrete_Build = 1` are not able to expand continuously. A corridor cannot be both continuously reinforced and
-discretely expanded. If `Line_Max_Reinforcement_MW` is not an integer multiple of
+discretely expanded. If `Line_Max_Stage_Reinforcement_MW` is not an integer multiple of
 `New_Line_Cap_Size_MW`, GenX warns and rounds down.
 
 **Symmetry breaking for discrete new lines.** Parallel candidate lines on the same corridor (i.e., generated from the same line of the `Network.csv`) are identical, so any subset of
@@ -191,11 +194,11 @@ contradictory; GenX warns and forces `DC_OPF: 1`.
 ## 4. The five corridor scenarios in `Network.csv`
 
 Every corridor you can express falls into one of five cases. The cases are determined by
-three columns — `Line_Max_Flow_MW` (does a line exist today?), `Line_Max_Reinforcement_MW` (may it
-grow, and by how much?), and `Discrete_Build` (does it grow continuously or in whole circuits?).
+three columns — `Line_Max_Flow_MW` (does a line exist today?), `Line_Max_Stage_Reinforcement_MW` (may it
+grow, and by how much in one stage?), and `Discrete_Build` (does it grow continuously or in whole circuits?).
 Assume `NetworkExpansion: 1` throughout, and `DiscreteInvestments: 1` for the discrete cases.
 
-| # | Scenario | `Line_Max_Flow_MW` | `Line_Max_Reinforcement_MW` | `Discrete_Build` | `New_Line_Cap_Size_MW` |
+| # | Scenario | `Line_Max_Flow_MW` | `Line_Max_Stage_Reinforcement_MW` | `Discrete_Build` | `New_Line_Cap_Size_MW` |
 |:--|:--|:--|:--|:--|:--|
 | 1 | Existing line, no expansion | `100` | `-1` | `0` | — |
 | 2 | Existing line, continuous expansion | `100` | `300` | `0` | — |
@@ -204,20 +207,20 @@ Assume `NetworkExpansion: 1` throughout, and `DiscreteInvestments: 1` for the di
 | 5 | New corridor, discrete expansion | `0` | `300` | `1` | `100` |
 
 The key to reading this table is that **eligibility for continuous expansion is
-`Line_Max_Reinforcement_MW >= 0`**. Any negative value (`-1` by convention) prevents any expansion.
+`Line_Max_Stage_Reinforcement_MW >= 0`**. Any negative value (`-1` by convention) prevents any expansion.
 
 ### 1. Existing line, no expansion
 
-`Line_Max_Flow_MW = 100`, `Line_Max_Reinforcement_MW = -1`.
+`Line_Max_Flow_MW = 100`, `Line_Max_Stage_Reinforcement_MW = -1`.
 
 The line is fixed at 100 MW and no investment variable is created
 
-(Setting `Line_Max_Reinforcement_MW = 0` instead gives the same physical result, but still creates a
+(Setting `Line_Max_Stage_Reinforcement_MW = 0` instead gives the same physical result, but still creates a
 `vNEW_TRANS_CAP` variable with an upper bound of zero. Use `-1` to keep it out of the model.)
 
 ### 2. Existing line, continuous expansion
 
-`Line_Max_Flow_MW = 100`, `Line_Max_Reinforcement_MW = 300`, `Discrete_Build = 0`.
+`Line_Max_Flow_MW = 100`, `Line_Max_Stage_Reinforcement_MW = 300`, `Discrete_Build = 0`.
 
 The line gets a continuous variable $\bigtriangleup\varphi^{cap}_{l} \in [0, 300]$, so its capacity
 is $100 + \bigtriangleup\varphi^{cap}_{l} \in [100, 400]$ MW. If `DC_OPF = 1`, the
@@ -225,7 +228,7 @@ angle limit constraint is always active. When `DC_OPF = 1`, this can be thought 
 
 ### 3. Existing line, discrete expansion
 
-`Line_Max_Flow_MW = 100`, `Line_Max_Reinforcement_MW = 300`, `Discrete_Build = 1`,
+`Line_Max_Flow_MW = 100`, `Line_Max_Stage_Reinforcement_MW = 300`, `Discrete_Build = 1`,
 `New_Line_Cap_Size_MW = 100`.
 
 Internally, GenX rewrites this row into four separate lines:
@@ -240,13 +243,13 @@ Internally, GenX rewrites this row into four separate lines:
 $\lfloor 300 / 100 \rfloor = 3$ candidate lines are created. Total corridor capacity is therefore
 $100 + 100\sum_i x_i$, i.e. one of {100, 200, 300, 400} MW — the same range as scenario 2, but
 reachable only in whole 100 MW circuits, where each new line has identical data to the existing line (e.g., susceptance, costs). The residual existing row has its
-`Line_Max_Reinforcement_MW` internally set to `-1`, so it receives **no** continuous reinforcement:
+`Line_Max_Stage_Reinforcement_MW` internally set to `-1`, so it receives **no** continuous reinforcement:
 the 300 MW budget is spent entirely on the discrete candidates. Symmetry breaking forces
 $x_1 \geq x_2 \geq x_3$.
 
 ### 4. New corridor, continuous expansion ⚠️
 
-`Line_Max_Flow_MW = 0`, `Line_Max_Reinforcement_MW = 300`, `Discrete_Build = 0`.
+`Line_Max_Flow_MW = 0`, `Line_Max_Stage_Reinforcement_MW = 300`, `Discrete_Build = 0`.
 
 Capacity is $0 + \bigtriangleup\varphi^{cap}_{l} \in [0, 300]$ MW. Under the **transport model this is
 perfectly fine** and is the normal way to offer a greenfield corridor.
@@ -258,7 +261,7 @@ $\Phi_{l,t} = \mathcal{B}_l \Delta\theta_{l,t}$ then forces $\Delta\theta_{l,t} 
 
 ### 5. New corridor, discrete expansion
 
-`Line_Max_Flow_MW = 0`, `Line_Max_Reinforcement_MW = 300`, `Discrete_Build = 1`,
+`Line_Max_Flow_MW = 0`, `Line_Max_Stage_Reinforcement_MW = 300`, `Discrete_Build = 1`,
 `New_Line_Cap_Size_MW = 100`.
 
 When `DC_OPF = 1`, this avoids the challenge of unintentionally enforced angle limits:

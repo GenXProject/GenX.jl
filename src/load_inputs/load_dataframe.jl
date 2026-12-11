@@ -75,6 +75,33 @@ function load_dataframe(dir::AbstractString, basenames::Vector{String})::DataFra
     throw_filenotfound_error(dir, best_basename)
 end
 
+@doc raw"""
+    rename_deprecated_column!(df::DataFrame, filename::AbstractString,
+        preferred::Symbol, deprecated::Symbol)
+
+Accept a deprecated column name as a synonym for its preferred name. If `df` has the
+`deprecated` column but not the `preferred` one, the column is renamed to `preferred` and a
+deprecation message naming the preferred column is printed. If both columns are present, an error
+is raised, since it is unclear which to use. Otherwise `df` is left unchanged.
+"""
+function rename_deprecated_column!(df::DataFrame, filename::AbstractString,
+        preferred::Symbol, deprecated::Symbol)
+    cols = Symbol.(names(df))
+    has_preferred = preferred in cols
+    has_deprecated = deprecated in cols
+    if has_preferred && has_deprecated
+        error("File $filename has both the column $preferred and its deprecated synonym " *
+              "$deprecated. Remove the $deprecated column.")
+    elseif has_deprecated
+        Base.depwarn("The column name $deprecated in file $filename is deprecated; " *
+                     "prefer $preferred",
+            :rename_deprecated_column!,
+            force = true)
+        rename!(df, deprecated => preferred)
+    end
+    return df
+end
+
 function throw_filenotfound_error(dir, base)
     files_in_dir = readdir(dir)
     err_str = """File $base was not found in the directory, "$dir".
