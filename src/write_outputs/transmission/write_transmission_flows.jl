@@ -48,11 +48,12 @@ function write_transmission_flows(path::AbstractString,
     corridors, flow = fold_lines_to_corridors(inputs, flow)
     dfFlow = DataFrame(Line = corridors)
 
-    # The full time series has no AnnualSum or Total; only the annual file does.
-    annual_only = setup["WriteOutputs"] == "annual"
+    # The full CSV time series has no AnnualSum or Total; only the annual file does.
+    # The long layout always has flow_annual.
+    with_annual = long_layout_active() || setup["WriteOutputs"] == "annual"
     write_timeseries(path, setup,
         TimeSeriesOutput("flow", dfFlow, flow;
-            annual = annual_only ? annual_sum(flow, inputs) : nothing,
-            total = annual_only, reconstruct = true))
+            annual = with_annual ? annual_sum(flow, inputs) : nothing,
+            total = with_annual, reconstruct = true))
     return nothing
 end

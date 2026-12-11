@@ -181,6 +181,15 @@ function write_allam_output(path::AbstractString, inputs::Dict, setup::Dict, EP:
                    Array(lox_out);
                    Array(gox)]
 
-	final_allam = permutedims(DataFrame(hcat(Array(dfAllam_output), allamoutput), :auto))
-    write_table(path, "output_allam_cycle_lox", final_allam, header = false)
+	sink = current_output_sink()
+	if uses_long_layout(sink)
+		write_timeseries(path, setup,
+			TimeSeriesOutput("output_allam_cycle_lox", dfAllam_output, allamoutput))
+	else
+		# Legacy layout: component names in the first row, then one row per time step
+		final_allam = permutedims(DataFrame(hcat(Array(dfAllam_output), allamoutput), :auto))
+		compress = sink.timeseries_format == "csv.gz"
+		filename = "output_allam_cycle_lox" * (compress ? ".csv.gz" : ".csv")
+		CSV.write(joinpath(path, filename), final_allam; header = false, compress)
+	end
 end

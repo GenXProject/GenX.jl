@@ -17,7 +17,8 @@ function write_reserve_margin_slack(path::AbstractString,
     if setup["ParameterScale"] == 1
         temp_ResMar_slack .*= ModelScalingFactor # Convert GW to MW
     end
-    # AnnualSum and Penalty are per-constraint attributes, not a weighted sum of the slack
+    # AnnualSum (the weighted annual slack) and Penalty are per-constraint columns: the CSV
+    # keeps them in this order, and the long layout writes them to the "_annual" table.
     write_timeseries(path, setup,
         TimeSeriesOutput("ReserveMargin_slack_and_penalties", dfResMar_slack,
             temp_ResMar_slack; nkeys = 1, annual_layout = true))

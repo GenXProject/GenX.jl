@@ -13,42 +13,12 @@ Internal function for performing the reconstruction. This function returns a Dat
 """
 function full_time_series_reconstruction(
         path::AbstractString, setup::Dict, DF::DataFrame)
-    Period_map, TimestepsPerRepPeriod, WeightTotal = tdr_period_map(path, setup)
+    steps = full_year_time_steps(tdr_period_map(path, setup)...)
 
-    # Calculate the number of total periods the original time series was split into (will usually be 52)
-    numPeriods = floor(Int, WeightTotal / TimestepsPerRepPeriod)
-
-    # Get a matrix of the input DataFrame
-    DFMatrix = Matrix(DF)
-    # Initialize an array to add the reconstructed data to
-    recon = ["t$t" for t in 1:(TimestepsPerRepPeriod * numPeriods)]
-
-    # Find the index of the row with the first time step
+    # Rows above "t1" (e.g. the header, "Zone" and "AnnualSum") are kept as they are
     t1 = findfirst(x -> x == "t1", DF[!, 1])
-
-    # Reconstruction of all hours of the year from TDR
-    for j in range(2, ncol(DF))
-        col = DF[t1:end, j]
-        recon_col = []
-        for i in range(1, numPeriods)
-            index = Period_map[i, "Rep_Period_Index"]
-            recon_temp = col[(TimestepsPerRepPeriod * index - (TimestepsPerRepPeriod - 1)):(TimestepsPerRepPeriod * index)]
-            recon_col = [recon_col; recon_temp]
-        end
-        recon = [recon recon_col]
-    end
-    reconDF = DataFrame(recon, :auto)
-
-    # Insert rows that were above "t1" in the original DataFrame (e.g. "Zone" and "AnnualSum") if present
-    for i in range(1, t1 - 1)
-        insert!(reconDF, i, DFMatrix[i, 1:end], promote = true)
-    end
-
-    # Repeat the last rows of the year to fill in the gap (should be 24 hours for non-leap year)
-    end_diff = WeightTotal - nrow(reconDF) + 1
-    new_rows = reconDF[(nrow(reconDF) - end_diff):nrow(reconDF), 1:end]
-    new_rows[!, 1] = ["t$t" for t in (WeightTotal - end_diff):WeightTotal]
-    reconDF = [reconDF; new_rows]
+    reconDF = DF[vcat(1:(t1 - 1), (t1 - 1) .+ steps), :]
+    reconDF[!, 1] = vcat(DF[1:(t1 - 1), 1], ["t$t" for t in eachindex(steps)])
     return reconDF
 end
 
@@ -89,6 +59,8 @@ function full_year_time_steps(Period_map::DataFrame, TimestepsPerRepPeriod::Inte
         WeightTotal::Integer)
     H = TimestepsPerRepPeriod
     numPeriods = floor(Int, WeightTotal / H)
+    numPeriods >= 1 ||
+        throw(ArgumentError("WeightTotal ($WeightTotal) must be at least TimestepsPerRepPeriod ($H) to reconstruct the full time series"))
     steps = Int[]
     for i in 1:numPeriods
         index = Period_map[i, "Rep_Period_Index"]

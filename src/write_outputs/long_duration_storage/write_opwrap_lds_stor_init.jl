@@ -73,7 +73,10 @@ function write_opwrap_lds_stor_init(path::AbstractString,
         end
     end
     df_SOC_t = DataFrame(Resource = inputs["RESOURCE_NAMES"], Zone = zones)
+    # One value per hour of the modeled horizon (not per modeled period): hour h of
+    # period n is Full_Time_Index = hours_per_subperiod * (n - 1) + h.
     write_timeseries(path, setup,
-        TimeSeriesOutput("StorageEvol", df_SOC_t, SOC_t; time_prefix = "n"))
+        TimeSeriesOutput("StorageEvol", df_SOC_t, SOC_t; time_prefix = "n",
+            time_column = "Full_Time_Index"))
 
 end

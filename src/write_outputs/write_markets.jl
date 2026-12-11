@@ -50,9 +50,9 @@ function write_market(path::AbstractString, inputs::Dict, setup::Dict,
     net_ts = vec(sum(markets[1:Z, :], dims = 1) .- sum(markets[(Z + 1):(2Z), :], dims = 1))
     net_annual = sum(net_ts .* w)
 
-    # The first column has always been labelled "Market" in the annual file and
-    # "Resource" in the full time series.
-    key = setup["WriteOutputs"] == "annual" ? :Market : :Resource
+    # The first CSV column has always been labelled "Market" in the annual file and
+    # "Resource" in the full time series. The long layout always uses "Market".
+    key = long_layout_active() || setup["WriteOutputs"] == "annual" ? :Market : :Resource
     index = DataFrame(key => [names; "Net_Purchase"], :Zone => [1:Z; 1:Z; 0])
     write_timeseries(path, setup,
         TimeSeriesOutput("market", index, vcat(markets, permutedims(net_ts));

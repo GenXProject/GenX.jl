@@ -137,11 +137,11 @@ The following tables summarize the model settings parameters and their default/p
 | OutputFullTimeSeriesFolder | Name of the folder where the full time series of the model outputs will be stored inside the results directory (default: Full_TimeSeries).|
 | OutputSink | Where model outputs are written. See [Output formats](@ref).|
 || "files" = one file per output in the results folder (default).|
-|| "duckdb" = all outputs as tables in one DuckDB database, `results.duckdb`, in the results folder. Requires the DuckDB package.|
+|| "duckdb" = all outputs as tables in one DuckDB database, `results.duckdb`, in the results folder.|
 | TimeSeriesFormat | File format for time-series outputs (e.g. `power`, `prices`) when `OutputSink` is "files". Other outputs are always CSV.|
 || "csv" = GenX's transposed CSV layout (default).|
 || "csv.gz" = the same layout, gzip-compressed.|
-|| "parquet" = Parquet files in the long layout. Requires the DuckDB package.|
+|| "parquet" = Parquet files in the long layout.|
 |OverwriteResults | Flag for overwriting the output results from the previous run.|
 ||1 = overwrite the results.|
 ||0 = do not overwrite the results.|

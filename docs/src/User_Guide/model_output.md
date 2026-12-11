@@ -18,13 +18,9 @@ TimeSeriesFormat: csv    # csv (default) | csv.gz | parquet; used when OutputSin
 | `TimeSeriesFormat: parquet` | `power.parquet` and `power_annual.parquet`, ... in the long layout | CSV |
 | `OutputSink: duckdb` | tables `power` and `power_annual`, ... in the long layout | tables in the same database |
 
-Parquet and DuckDB output both use the DuckDB package, which GenX does not install by default. Install it once with `import Pkg; Pkg.add("DuckDB")` and load it before running GenX:
+Parquet and DuckDB output both use the DuckDB package, which is installed with GenX. With `OutputSink: duckdb`, `TimeSeriesFormat` is ignored (GenX warns if it is set). The database is written to a temporary file that replaces `results.duckdb` only once every output has been written, so a failed run leaves the previous database in place.
 
-```julia
-using GenX, HiGHS
-using DuckDB
-run_genx_case!("path/to/case", HiGHS.Optimizer)
-```
+The multi-stage summaries (`capacities_multi_stage`, `costs_multi_stage`, ...) read each stage's results the way the current settings write them, so files left in a stage folder by an earlier run with another `OutputSink` are not used. With `OutputSink: duckdb` the completed DDP statistics are also stored as the table `stats_multi_stage`; `stats_multi_stage.csv`, which is updated during the run, is always written.
 
 ### Time-series layouts
 
@@ -34,8 +30,10 @@ In the **transposed CSV layout** each series is a column. The first rows identif
 
 In the **long layout** (Parquet and DuckDB) each output is split into two tables:
 
-- `<name>`: the identifying columns (e.g. `Resource`, `Zone`), a time column and `Value`, with one row per series and time step. The time column is `Time_Index` for hourly outputs, `Rep_Period_Index` for per-representative-period outputs and `Period_Index` for per-modeled-period outputs (`StorageInit`, `StorageEvol`). Not written with `WriteOutputs: annual` for outputs that have an annual sum.
-- `<name>_annual`: the identifying columns and `AnnualSum`, for outputs that have an annual sum.
+- `<name>`: the identifying columns (e.g. `Resource`, `Zone`), a time column and `Value`, with one row per series and time step. The time column is `Time_Index` for hourly outputs, `Rep_Period_Index` for per-representative-period outputs (`dStorage`) and `Period_Index` for per-modeled-period outputs (`StorageInit`). `StorageEvol` has one value per hour of the modeled horizon, in `Full_Time_Index`: hour `h` of modeled period `n` is `Full_Time_Index = hours_per_period * (n - 1) + h`. Not written with `WriteOutputs: annual` for outputs that have an annual sum.
+- `<name>_annual`: one row per series, with the identifying columns, any other per-series columns and `AnnualSum`. Written in both `WriteOutputs` modes for outputs that have an annual sum or other per-series columns: for example `emissions_annual` holds each zone's CO2 prices, and `ReserveMargin_slack_and_penalties_annual` holds each constraint's `AnnualSum` and `Penalty`.
+
+Each table has the same columns whatever `WriteOutputs` is. A few quirks of the CSV files are not carried over: `market` and `market_annual` are keyed by `Market` (the full-mode CSV calls it `Resource`), `flow_annual` is written in full mode too, and the `unmet` row of `reserves_annual` is written in both modes, with its annual sum weighted like the shortfall penalty (the CSV sums it unweighted).
 
 There is no `Total` row or column; compute totals from the tables. A `time_index` table gives each `Time_Index` its representative period (`Rep_Period_Index`) and weight (`Weight`), so that, for example, the annual sum is `SUM(Value * Weight)` grouped by series.
 

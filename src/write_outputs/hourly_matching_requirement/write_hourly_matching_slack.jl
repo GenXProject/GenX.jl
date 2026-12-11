@@ -23,7 +23,8 @@ function write_hourly_matching_slack(path::AbstractString,
     if setup["ParameterScale"] == 1
         temp_HM_slack .*= ModelScalingFactor # Convert GW to MW
     end
-    # AnnualSum and Penalty are per-constraint attributes, not a weighted sum of the slack
+    # AnnualSum (the weighted annual slack) and Penalty are per-constraint columns: the CSV
+    # keeps them in this order, and the long layout writes them to the "_annual" table.
     write_timeseries(path, setup,
         TimeSeriesOutput("HourlyMatching_slack_and_penalties", dfHM_slack,
             temp_HM_slack; nkeys = 1, annual_layout = true))

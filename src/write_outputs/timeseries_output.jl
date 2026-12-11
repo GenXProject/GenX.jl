@@ -18,8 +18,11 @@ the data.
 - `annual`: the `AnnualSum` column (written after `index`), or `nothing`.
 - `total`: whether to append a `Total` row: `true` sums all series, a vector of
   row numbers sums only those rows, `false` writes no total.
-- `time_prefix`: label prefix for time steps: `"t"` (hours), `"n"` (modeled
-  periods) or `"w"` (representative periods).
+- `time_prefix`: label prefix for time steps in the CSV layout: `"t"` (hours),
+  `"n"` (modeled periods) or `"w"` (representative periods).
+- `time_column`: name of the time column in the long layout. Defaults to
+  `Time_Index`, `Period_Index` or `Rep_Period_Index` according to
+  `time_prefix`.
 - `annual_layout`: whether this output has an annual-only form. When
   `WriteOutputs` is `"annual"`, such outputs are written without time columns.
 - `reconstruct`: whether to also write the full-year reconstruction when
@@ -33,6 +36,7 @@ struct TimeSeriesOutput
     annual::Union{Nothing, AbstractVector}
     total::Union{Bool, Vector{Int}}
     time_prefix::String
+    time_column::String
     annual_layout::Bool
     reconstruct::Bool
 end
@@ -44,6 +48,7 @@ function TimeSeriesOutput(name::AbstractString,
         annual::Union{Nothing, AbstractVector} = nothing,
         total::Union{Bool, AbstractVector{<:Integer}} = false,
         time_prefix::AbstractString = "t",
+        time_column::AbstractString = TIME_COLUMNS[time_prefix],
         annual_layout::Bool = !isnothing(annual),
         reconstruct::Bool = false)
     nrow(index) == size(values, 1) ||
@@ -55,7 +60,7 @@ function TimeSeriesOutput(name::AbstractString,
     values = values isa Matrix{Float64} ? values : Matrix{Float64}(values)
     total = total isa Bool ? total : collect(Int, total)
     return TimeSeriesOutput(String(name), index, nkeys, values, annual, total,
-        String(time_prefix), annual_layout, reconstruct)
+        String(time_prefix), String(time_column), annual_layout, reconstruct)
 end
 
 """
@@ -90,10 +95,12 @@ steps as rows. With `WriteOutputs: annual`, outputs that have an annual form are
 written one row per series with `AnnualSum` and no time columns.
 
 With `parquet` or DuckDB, uses the long layout:
-- `<name>`: the `index` columns, a time column (`Time_Index`, `Rep_Period_Index`
-  or `Period_Index`) and `Value`, one row per series and time step. Skipped
-  with `WriteOutputs: annual` for outputs that have an annual form.
-- `<name>_annual`: the `index` columns and `AnnualSum`, if the output has one.
+- `<name>`: the key columns (the first `nkeys` columns of `index`), the time
+  column (`ts.time_column`) and `Value`, one row per series and time step.
+  Skipped with `WriteOutputs: annual` for outputs that have an annual form.
+- `<name>_annual`: one row per series with all the `index` columns and
+  `AnnualSum`, if the output has an `AnnualSum` or per-series attributes.
+  Written in both `WriteOutputs` modes.
 There is no `Total` row; it can be computed from the tables.
 
 When `OutputFullTimeSeries` and `TimeDomainReduction` are on, also writes the
@@ -133,7 +140,7 @@ write_timeseries(sink::DuckDBSink, path::AbstractString, setup::Dict,
 
 function write_timeseries_long(sink::OutputSink, path::AbstractString, setup::Dict,
         ts::TimeSeriesOutput)
-    if !isnothing(ts.annual)
+    if has_per_series_table(ts)
         write_long_table(sink, path, ts.name * "_annual", timeseries_annual_dataframe(ts))
     end
     annual_only(setup, ts) && return nothing
@@ -160,7 +167,7 @@ function write_full_year_long(sink::DuckDBSink, path, setup, ts)
             DataFrame(Full_Time_Index = eachindex(steps), Time_Index = steps))
         sink.has_period_map = true
     end
-    cols = join(sql_name.(names(ts.index)), ", ")
+    cols = join(sql_name.(key_names(ts)), ", ")
     duckdb_execute(sink.db, """
         CREATE OR REPLACE VIEW $(sql_name(ts.name * "_full")) AS
         SELECT $cols, f.Full_Time_Index AS Time_Index, s.Value

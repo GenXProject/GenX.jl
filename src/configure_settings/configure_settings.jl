@@ -91,6 +91,7 @@ function validate_settings!(settings::Dict{Any, Any})
     settings["TimeSeriesFormat"] = lowercase(string(settings["TimeSeriesFormat"]))
     settings["TimeSeriesFormat"] ∈ TIMESERIES_FORMATS ||
         error("TimeSeriesFormat must be one of $(join(TIMESERIES_FORMATS, ", ")); got $(settings["TimeSeriesFormat"])")
+    check_output_settings(settings)
 
     if "OperationWrapping" in keys(settings)
         @warn """The behavior of the TimeDomainReduction and OperationWrapping

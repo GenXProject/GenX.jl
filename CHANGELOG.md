@@ -35,8 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New `TimeSeriesFormat` setting to write time-series outputs as gzipped CSV
 (`csv.gz`) or Parquet (`parquet`, long layout).
 - New `OutputSink` setting to write all outputs as tables in one DuckDB
-database (`duckdb`). Parquet and DuckDB output come from an optional package
-extension that loads with `using DuckDB`.
+database (`duckdb`). Parquet and DuckDB output use DuckDB.jl, now a GenX
+dependency.
 
 - Benders decomposition for myopic multi-stage runs: `Benders: 1` now works with `MultiStage: 1` and `Myopic: 1`, solving each stage as a single-stage Benders problem that starts from the capacities the previous stage reported. Results go to `results_benders`, with the same `costs.csv`, `costs_undiscounted.csv` and multi-stage summary files as a monolithic run. Previously that combination stopped with an error while the model was being built. The staged DC-OPF passes now raise an error in multi-stage runs. See the User Guide section on Benders with multi-stage planning. Example 6 gains a `Run_benders.jl`, which runs without its CO2 cap.
 - Benders decomposition for perfect-foresight multi-stage runs: with `MultiStage: 1`, `Myopic: 0` and `Benders: 1`, one Benders run solves all stages together, in place of dual dynamic programming. The planning problem holds every stage's investment decisions, tied together by the same links dual dynamic programming enforces between stages, and there is one subproblem per representative period of every stage, its costs discounted to present value. With markets, each subproblem's lower bound for market sales is discounted the same way. Results are written per stage to `results_benders`, as for myopic runs.
@@ -55,6 +55,7 @@ extension that loads with `using DuckDB`.
 `write_table`. Default CSV output is unchanged.
 
 ### Fixed
+- The full-year reconstruction of time-series outputs (`OutputFullTimeSeries: 1`) now labels every hour once when `WeightTotal` is not a whole number of representative periods. The hours after the last whole period depended on how many header rows a file had: outputs with an `AnnualSum` row (such as `power.csv`) skipped the first of them, and outputs with one header row (such as `prices.csv`) repeated the last hour of the last whole period. Those files now repeat the last hours of the year, as files with two header rows already did.
 - Corrected investment and operational constraints in `allamcyclelox.jl` that caused incorrect capacity accounting for the Allam Cycle with LOX storage resource type.
 - Fixed effective capacity calculation in the capacity reserve margin subproblem for co-located VRE+storage resources with long-duration storage.
 - The Benders planning problem no longer multiplies the operating-cost approximations `vTHETA` by `ObjScale`. Each one approximates a subproblem objective that already includes `ObjScale`, so with `ObjScale ≠ 1` operating costs were weighted by `ObjScale²` against investment costs, and the reported upper bound was off as well (by 12% on example 1 with `ObjScale: 2`). Results with the default `ObjScale: 1` are unchanged.
