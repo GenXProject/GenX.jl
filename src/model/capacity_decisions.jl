@@ -296,6 +296,7 @@ function transmission_capacity_decisions!(EP::Model, inputs::Dict, setup::Dict)
     else
         @expression(EP, eAvail_Trans_Cap[l = 1:L], eTransMax[l]+EP[:vZERO])
     end
+    add_reverse_trans_capacity!(EP, inputs)
 
 end
 

@@ -58,6 +58,10 @@ end
         include("test_DCOPF_expansion.jl")
     end
 
+    @testset "Asymmetric transmission" begin
+        include("test_asymmetric_transmission.jl")
+    end
+
     @testset "Multi Fuels" begin
         include("test_multifuels.jl")
     end
