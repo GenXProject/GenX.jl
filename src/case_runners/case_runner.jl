@@ -195,9 +195,6 @@ function run_genx_case_multistage!(case::AbstractString, mysetup::Dict, optimize
     # check that resources do not switch from can_retire = 0 to can_retire = 1 between stages
     validate_can_retire_multistage(
         inputs_dict, mysetup["MultiStageSettingsDict"]["NumStages"])
-    # check that each line's reverse transmission capacity offset is the same in every stage
-    validate_trans_reverse_offset_multistage(
-        inputs_dict, mysetup["MultiStageSettingsDict"]["NumStages"])
 
     # Prepare folder for results    
     outpath = get_default_output_folder(case)

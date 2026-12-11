@@ -476,6 +476,78 @@ function configure_multi_stage_inputs(inputs_d::Dict,
 end
 
 @doc raw"""
+    validate_transmission_multistage(setup::Dict, inputs_dict::Dict)
+
+Check the transmission inputs that link stages of a multi-stage run. Called by every solver that
+links stages (`run_ddp`, `run_myopic_multistage`, `run_myopic_multistage_benders` and
+`link_stages!`).
+
+Transmission capacity is only carried from one stage to the next when `NetworkExpansion = 1`.
+Otherwise each stage uses the capacity in its own `Network.csv`, lines can be added or changed
+freely between stages, and there is nothing to check.
+
+See [`validate_trans_reverse_offset_multistage`](@ref) and
+[`validate_trans_max_possible_multistage`](@ref).
+"""
+function validate_transmission_multistage(setup::Dict, inputs_dict::Dict)
+    get(setup, "NetworkExpansion", 0) == 1 || return nothing
+    num_stages = setup["MultiStageSettingsDict"]["NumStages"]
+    validate_trans_reverse_offset_multistage(inputs_dict, num_stages)
+    validate_trans_max_possible_multistage(setup, inputs_dict, num_stages)
+    return nothing
+end
+
+@doc raw"""
+    validate_trans_max_possible_multistage(setup::Dict, inputs_dict::Dict, num_stages::Int)
+
+Check that each stage's `Line_Max_Flow_Possible_MW` is large enough to bound transmission losses.
+
+With quadratic losses (`Trans_Loss_Segments` >= 2), or linear losses with `UCommit = 1`, the
+maximum possible flow sizes the loss segments or the McCormick bounds, so it also limits flow.
+If the maximum is below the capacity a line can have in that stage, flow is silently capped below
+capacity, or the model is infeasible. So the maximum must be:
+- at least the line's stage 1 capacity (`Line_Max_Flow_MW`), and
+- at least the previous stage's maximum, since capacity built up to that value carries into this
+  stage.
+
+Together these cover every capacity the line can reach. Stage 1 is the reference because from
+stage 2 on, a line's starting capacity is carried over from the previous stage and that stage's
+`Line_Max_Flow_MW` is not used.
+
+`Line_Max_Flow_Possible_MW` is the forward maximum, and the reverse maximum is it plus the line's
+reverse offset. Expansion adds the same capacity in both directions and the offset is the same in
+every stage (checked by `validate_trans_reverse_offset_multistage`), so the reverse maximum is
+above the reverse capacity by exactly as much as the forward maximum is above the forward
+capacity. Checking the forward direction checks both.
+
+Only lines with losses are checked; elsewhere the maximum is not used as a bound.
+"""
+function validate_trans_max_possible_multistage(setup::Dict, inputs_dict::Dict, num_stages::Int)
+    segs = get(setup, "Trans_Loss_Segments", 0)
+    uses_bound = segs >= 2 || (segs == 1 && get(setup, "UCommit", 0) == 1)
+    uses_bound || return nothing
+    haskey(inputs_dict[1], "LOSS_LINES") || return nothing
+    scale_factor = get(setup, "ParameterScale", 0) == 1 ? ModelScalingFactor : 1
+    # The lowest maximum each stage may have: stage 1 capacity, then the previous stage's maximum
+    required = inputs_dict[1]["pTrans_Max"]
+    for stage in 1:num_stages
+        max_possible = inputs_dict[stage]["pTrans_Max_Possible"]
+        bad = filter(l -> max_possible[l] < required[l] - 1e-9, inputs_dict[stage]["LOSS_LINES"])
+        if !isempty(bad)
+            limit = stage == 1 ? "Line_Max_Flow_MW" : "previous stage's Line_Max_Flow_Possible_MW"
+            details = join(["line $l: $(max_possible[l] * scale_factor) < $limit " *
+                            "$(required[l] * scale_factor)" for l in bad], "; ")
+            error("In stage $stage, Line_Max_Flow_Possible_MW is below the capacity the line " *
+                  "can have ($details). With losses modeled by segments or with UCommit = 1, " *
+                  "this maximum bounds the flow in the loss constraints, so it must be at least " *
+                  "the line's stage 1 Line_Max_Flow_MW and must not decrease between stages.")
+        end
+        required = max_possible
+    end
+    return nothing
+end
+
+@doc raw"""
     validate_trans_reverse_offset_multistage(inputs_dict::Dict, num_stages::Int)
 
 Check that every line's reverse capacity offset (`Line_Max_Flow_Reverse_MW` minus

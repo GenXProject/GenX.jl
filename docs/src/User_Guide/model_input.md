@@ -73,7 +73,7 @@ This input file contains input parameters related to: 1) definition of model zon
 |Line\_Max\_Flow\_MW | Existing capacity of the inter-regional transmission line. If `Line_Max_Flow_Reverse_MW` is given, this is the capacity in the forward direction, from `Start_Zone` to `End_Zone`.|
 |Line\_Max\_Flow\_Reverse\_MW | Optional. Existing capacity in the reverse direction, from `End_Zone` to `Start_Zone`. A missing column or blank cell means the same capacity as `Line_Max_Flow_MW`. See [Transmission capacity that differs by direction](@ref) below.|
 |**NetworkExpansion = 1**||
-|Line\_Max\_Reinforcement\_MW |Maximum allowable capacity addition to the existing transmission line. Each MW added increases the capacity by 1 MW in both directions. **Note**: on a corridor with `Discrete_Build = 1` this budget is consumed entirely by the discrete new lines (it sets how many are created); the corridor receives no continuous reinforcement.|
+|Line\_Max\_Reinforcement\_MW |Maximum allowable capacity addition to the existing transmission line. Each MW added increases the capacity by 1 MW in both directions. In multi-stage runs this limits the capacity added in each stage; the total capacity across stages is limited by `Line_Max_Flow_Possible_MW`. **Note**: on a corridor with `Discrete_Build = 1` this budget is consumed entirely by the discrete new lines (it sets how many are created); the corridor receives no continuous reinforcement.|
 |Line\_Reinforcement\_Cost\_per\_MWyr | Cost of adding new capacity to the inter-regional transmission line. Paid once for each MW, which adds capacity in both directions.|
 |**DC\_OPF = 1**||
 |Line\_Voltage\_kV | Line voltage in kV. Used with the reactance to derive the line susceptance, $\mathcal{B}_l = \mathrm{kV}^2 / X$.|
@@ -87,8 +87,8 @@ This input file contains input parameters related to: 1) definition of model zon
 |Line\_Loss\_Percentage | fractional transmission loss for each transmission line||
 |Line\_Loss\_Percentage\_Reverse | Optional. Fractional transmission loss for flows in the reverse direction, from `End_Zone` to `Start_Zone`. A missing column or blank cell means the same loss as `Line_Loss_Percentage`. Ignored (with a warning) when `Trans_Loss_Segments > 1`.|
 |**Trans\_Loss\_Segments > 1**||
-|Ohms | Line resistance in Ohms (used to calculate I^2R losses)|
-|kV | Line voltage in kV (used to calculate I^2R losses)|
+|Line\_Resistance\_Ohms | Line resistance in Ohms (used to calculate I^2R losses)|
+|Line\_Voltage\_kV | Line voltage in kV (used to calculate I^2R losses)|
 |**CapacityReserveMargin > 0**||
 |CapRes\_Excl\_* | {-1,1,0} Eligibility of the transmission line for adding firm capacity to the capacity reserve margin constraint, as well as whether the line flow is into or out of the constraint region. * represents the number of the capacity reserve margin constraint.|
 || 0 = the transmission line is not eligible/part of any capacity reserve constraint.|
@@ -97,13 +97,17 @@ This input file contains input parameters related to: 1) definition of model zon
 |DerateCapRes\_* | [0,1] value represents the derating of the firm transmission capacity for the capacity reserve margin constraint. * represents the number of the capacity reserve margin constraint.|
 |**MultiStage == 1**|
 |Capital\_Recovery\_Period  |Capital recovery period (in years) used for determining overnight capital costs from annualized investment costs for network transmission line expansion.  |
-|Line\_Max\_Flow\_Possible\_MW  |Maximum possible line flow in the current model period. Overrides Line\_Max\_Reinforcement\_MW, which is not used when performing multi-stage modeling. For lines with `Line_Max_Flow_Reverse_MW`, this applies to the forward direction.  |
+|Line\_Max\_Flow\_Possible\_MW  |Maximum possible line flow in the current stage, including capacity built in earlier stages. `Line_Max_Reinforcement_MW` still applies, as the most that can be added within a single stage. For lines with `Line_Max_Flow_Reverse_MW`, this applies to the forward direction; the reverse maximum is this value plus the line's reverse offset (`Line_Max_Flow_Reverse_MW` − `Line_Max_Flow_MW`). With `Trans_Loss_Segments` of 2 or more, or with `Trans_Loss_Segments = 1` and `UCommit = 1`, it also bounds flow in the loss constraints, so for lines with losses it must be at least the stage 1 `Line_Max_Flow_MW` and must not decrease between stages; GenX stops with an error otherwise.  |
 
 #### Transmission capacity that differs by direction
 
 Some transfer limits depend on the direction of flow. For example, an interface's transfer capability calculated from a nodal network can differ by direction, and an HVDC link's converters can be rated differently in each direction. Use the optional `Line_Max_Flow_Reverse_MW` column to give a line's capacity from `End_Zone` to `Start_Zone`; `Line_Max_Flow_MW` is then the capacity from `Start_Zone` to `End_Zone`. Similarly, `Line_Loss_Percentage_Reverse` gives the percentage loss for reverse flows when `Trans_Loss_Segments = 1`. Lines without these values have the same capacity and loss in both directions, so existing inputs work unchanged.
 
-Transmission expansion is symmetric: each MW of reinforcement adds 1 MW of capacity in both directions and is paid for once at `Line_Reinforcement_Cost_per_MWyr`. The difference between a line's reverse and forward capacity therefore never changes. In multi-stage runs, that difference must be the same in every stage's `Network.csv`; GenX stops with an error otherwise.
+Transmission expansion is symmetric: each MW of reinforcement adds 1 MW of capacity in both directions and is paid for once at `Line_Reinforcement_Cost_per_MWyr`. The difference between a line's reverse and forward capacity therefore never changes.
+
+Because expansion is symmetric, a one-way line (capacity 0 in one direction) stops being one-way once capacity is built on it: each MW added also allows 1 MW of flow in the direction that had none. GenX warns when such a line can be expanded. To keep a line one-way, set its `Line_Max_Reinforcement_MW` to 0 or less. New discrete lines also carry flow in both directions.
+
+In multi-stage runs with `NetworkExpansion = 1`, only the forward capacity is carried from one stage to the next, so the difference between reverse and forward capacity must be the same in every stage's `Network.csv`; GenX stops with an error otherwise. A blank `Line_Max_Flow_Reverse_MW` cell counts as a difference of 0, so a line given a reverse capacity in one stage needs it in every stage. `Line_Max_Flow_Possible_MW` applies to the forward direction, and the reverse maximum is it plus the same difference. With `NetworkExpansion = 0`, each stage simply uses its own `Network.csv`.
 
 With `DC_OPF = 1`, GenX warns when any line has a different capacity in each direction. DC-OPF already models loop flows through the flow-angle relationship, so reverse limits should only represent direction-dependent constraints that DC-OPF does not capture, such as stability, voltage or contingency limits. Interface transfer limits computed from a nodal network already include loop-flow effects, and using them here would double-count those effects. New discrete lines (`Discrete_Build = 1`) always have the same capacity in both directions.
 
