@@ -18,11 +18,11 @@ function write_power(path::AbstractString, inputs::Dict, setup::Dict, EP::Model)
     power = value.(EP[:vP])
     power *= scale_factor
 
-    df = DataFrame(Resource = resources,
-        Zone = zones,
-        AnnualSum = zeros(G))
-    df.AnnualSum .= power * weight
+    df = DataFrame(Resource = resources, Zone = zones)
+    df.AnnualSum = power * weight
 
-    write_temporal_data(df, power, path, setup, "power")
+    write_timeseries(path, setup,
+        TimeSeriesOutput("power", df[!, [:Resource, :Zone]], power;
+            annual = df.AnnualSum, total = true, reconstruct = true))
     return df
 end

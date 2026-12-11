@@ -11,18 +11,8 @@ function write_reliability(path::AbstractString, inputs::Dict, setup::Dict, EP::
     dfReliability = DataFrame(Zone = 1:Z)
     # Dividing dual variable for each hour with corresponding hourly weight to retrieve marginal cost of generation
     scale_factor = setup["ParameterScale"] == 1 ? ModelScalingFactor : 1
-    dfReliability = hcat(dfReliability,
-        DataFrame(transpose(dual.(EP[:cMaxNSE]) ./ inputs["omega"] * scale_factor), :auto))
+    reliability = transpose(dual.(EP[:cMaxNSE]) ./ inputs["omega"] * scale_factor)
 
-    auxNew_Names = [Symbol("Zone"); [Symbol("t$t") for t in 1:T]]
-    rename!(dfReliability, auxNew_Names)
-
-    CSV.write(joinpath(path, "reliability.csv"),
-        dftranspose(dfReliability, false),
-        header = false)
-
-    if setup["OutputFullTimeSeries"] == 1 && setup["TimeDomainReduction"] == 1
-        write_full_time_series_reconstruction(path, setup, dfReliability, "reliability")
-        @info("Writing Full Time Series for Reliability")
-    end
+    write_timeseries(path, setup,
+        TimeSeriesOutput("reliability", dfReliability, reliability; reconstruct = true))
 end

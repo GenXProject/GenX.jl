@@ -82,7 +82,7 @@ function write_planning_problem_costs(path::AbstractString, inputs::Dict, setup:
             dfCost[!, Symbol("Zone$z")] = [missing, cfix_zone[z] * scale2,
                 missing, missing]
         end
-        CSV.write(joinpath(path, "planning_problem_costs.csv"), dfCost)
+        write_table(path, "planning_problem_costs", dfCost)
         return nothing
     end
 
@@ -142,6 +142,6 @@ function write_planning_problem_costs(path::AbstractString, inputs::Dict, setup:
         dfCost[!, Symbol("Zone$z")] = col
     end
 
-    CSV.write(joinpath(path, "planning_problem_costs.csv"), dfCost)
+    write_table(path, "planning_problem_costs", dfCost)
     return nothing
 end

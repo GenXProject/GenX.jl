@@ -21,17 +21,28 @@ as a whole are then given with stage 1 only.
 """
 function write_benders_output(benders_results::NamedTuple, outpath::AbstractString, setup::Dict, inputs::Dict, planning_problem::Model, subproblems::Union{Vector{Dict{Any, Any}},DistributedArrays.DArray};
 	stage::Union{Int, Nothing} = nothing)
-	output_settings_d = get(setup, "WriteOutputsSettingsDict", Dict{String, Bool}())
 	mkpath(outpath)
-	if setup["OutputFullTimeSeries"] == 1
+	sink = output_sink(outpath, setup)
+	if setup["OutputFullTimeSeries"] == 1 && sink isa FileSink
 		mkpath(joinpath(outpath, setup["OutputFullTimeSeriesFolder"]))
 	end
+	return with_output_sink(sink) do
+		write_benders_output_to_sink(benders_results, outpath, setup, inputs,
+			planning_problem, subproblems; stage = stage)
+	end
+end
+
+# Body of write_benders_output, run with the output sink active
+function write_benders_output_to_sink(benders_results::NamedTuple, outpath::AbstractString, setup::Dict, inputs::Dict, planning_problem::Model, subproblems::Union{Vector{Dict{Any, Any}},DistributedArrays.DArray};
+	stage::Union{Int, Nothing} = nothing)
+	output_settings_d = get(setup, "WriteOutputsSettingsDict", Dict{String, Bool}())
 
 	write_settings_file(outpath, setup)
 	write_system_env_summary(outpath)
 	if get(output_settings_d, "WriteStatus", true)
 		write_status_benders(outpath, inputs, setup, benders_results)
 	end
+	write_time_index(outpath, inputs)  # companion table for long-layout time series
 	LB_hist = benders_results.LB_hist
 	UB_hist = benders_results.UB_hist
 	cpu_time = benders_results.cpu_time
@@ -77,7 +88,7 @@ function write_benders_output(benders_results::NamedTuple, outpath::AbstractStri
 		@warn "Benders decomposition did not converge to the requested tolerance $(setup[:ConvTol]). Final gap was: $(gap_hist[end])"
 	end
 
-	CSV.write(joinpath(outpath, "benders_convergence.csv"), dfConv)
+	write_table(outpath, "benders_convergence", dfConv)
 
 	if !has_values(planning_problem)
 		# Operational costs require solved subproblems, which are not collected on this path;
@@ -238,7 +249,7 @@ function write_nw_expansion_benders(path::AbstractString, inputs::Dict, setup::D
 		cont_value = l -> pv(planning_problem[:vNEW_TRANS_CAP][l]),
 		disc_value = l -> pv(planning_problem[:vNEW_TRANS_LINES][l]))
 
-	CSV.write(joinpath(path, "network_expansion.csv"), dfTransCap)
+	write_table(path, "network_expansion", dfTransCap)
 	return nothing
 end
 
@@ -404,7 +415,7 @@ function write_capacity_benders(path::AbstractString, inputs::Dict, setup::Dict,
 		EndChargeCap = sum(dfCap[!, :EndChargeCap]))
 
 	dfCap = vcat(dfCap, total)
-	CSV.write(joinpath(path, "capacity.csv"), dfCap)
+	write_table(path, "capacity", dfCap)
 	return dfCap
 end
 
@@ -473,12 +484,12 @@ function write_costs_benders(path::AbstractString, inputs::Dict, setup::Dict,
 	bd = combine_cost_breakdown(fixed, operational;
 		obj = pv(planning_problem[:eObj]) + obj_operational)
 	if bd.multistage
-		CSV.write(joinpath(path, "costs.csv"),
+		write_table(path, "costs",
 			assemble_costs(bd, inputs, setup; basis = :discounted))
-		CSV.write(joinpath(path, "costs_undiscounted.csv"),
+		write_table(path, "costs_undiscounted",
 			assemble_costs(bd, inputs, setup; basis = :undiscounted))
 	else
-		CSV.write(joinpath(path, "costs.csv"), assemble_costs(bd, inputs, setup; basis = :model))
+		write_table(path, "costs", assemble_costs(bd, inputs, setup; basis = :model))
 	end
 end
 
@@ -512,7 +523,9 @@ function write_co2_emissions_plant(path::AbstractString,
 		AnnualSum = zeros(G))
 	df.AnnualSum .= emissions_plant * weight
 
-	write_temporal_data(df, emissions_plant, path, setup, "emissions_plant")
+	write_timeseries(path, setup,
+		TimeSeriesOutput("emissions_plant", df[!, [:Resource, :Zone]], emissions_plant;
+			annual = df.AnnualSum, total = true, reconstruct = true))
 	return nothing
 end
 
@@ -545,7 +558,9 @@ function write_power(path::AbstractString, inputs::Dict, setup::Dict, power::Mat
         AnnualSum = zeros(G))
     df.AnnualSum .= power * weight
 
-    write_temporal_data(df, power, path, setup, "power")
+    write_timeseries(path, setup,
+		TimeSeriesOutput("power", df[!, [:Resource, :Zone]], power;
+			annual = df.AnnualSum, total = true, reconstruct = true))
     return df
 end
 
@@ -570,7 +585,9 @@ function write_charge(path::AbstractString, inputs::Dict, setup::Dict, charge::M
         Zone = zones[charge_ids])
     df.AnnualSum = charge * weight
 
-    write_temporal_data(df, charge, path, setup, "charge")
+    write_timeseries(path, setup,
+		TimeSeriesOutput("charge", df[!, [:Resource, :Zone]], charge;
+			annual = df.AnnualSum, total = true, reconstruct = true))
     return nothing
 end
 
@@ -595,7 +612,9 @@ function write_storage_benders(path::AbstractString, inputs::Dict, setup::Dict, 
 		Zone = zones[stored_ids])
 	df.AnnualSum = stored * weight
 
-	write_temporal_data(df, stored, path, setup, "storage")
+	write_timeseries(path, setup,
+		TimeSeriesOutput("storage", df[!, [:Resource, :Zone]], stored;
+			annual = df.AnnualSum, total = true, reconstruct = true))
 	return nothing
 end
 
@@ -623,7 +642,9 @@ function write_curtailment_benders(path::AbstractString, inputs::Dict, setup::Di
 		AnnualSum = zeros(G))
 	df.AnnualSum = curtailment * weight
 
-	write_temporal_data(df, curtailment, path, setup, "curtailment")
+	write_timeseries(path, setup,
+		TimeSeriesOutput("curtailment", df[!, [:Resource, :Zone]], curtailment;
+			annual = df.AnnualSum, total = true, reconstruct = true))
 	return nothing
 end
 
@@ -645,35 +666,10 @@ function write_nse_benders(path::AbstractString, inputs::Dict, setup::Dict, nse:
 	nse = nse .* scale_factor
 
 	dfNse = DataFrame(Segment = repeat(1:SEG, outer = Z),
-		Zone = repeat(1:Z, inner = SEG),
-		AnnualSum = zeros(SEG * Z))
-	dfNse.AnnualSum .= nse * inputs["omega"]
-
-	if setup["WriteOutputs"] == "annual"
-		total = DataFrame(["Total" 0 sum(dfNse[!, :AnnualSum])],
-			[:Segment, :Zone, :AnnualSum])
-		dfNse = vcat(dfNse, total)
-		CSV.write(joinpath(path, "nse.csv"), dfNse)
-	else
-		dfNse = hcat(dfNse, DataFrame(nse, :auto))
-		auxNew_Names = [Symbol("Segment");
-						Symbol("Zone");
-						Symbol("AnnualSum");
-						[Symbol("t$t") for t in 1:T]]
-		rename!(dfNse, auxNew_Names)
-
-		total = DataFrame(["Total" 0 sum(dfNse[!, :AnnualSum]) fill(0.0, (1, T))], :auto)
-		total[:, 4:(T + 3)] .= sum(nse, dims = 1)
-		rename!(total, auxNew_Names)
-		dfNse = vcat(dfNse, total)
-
-		CSV.write(joinpath(path, "nse.csv"), dftranspose(dfNse, false), writeheader = false)
-
-		if setup["OutputFullTimeSeries"] == 1 && setup["TimeDomainReduction"] == 1
-			write_full_time_series_reconstruction(path, setup, dfNse, "nse")
-			@info("Writing Full Time Series for NSE")
-		end
-	end
+		Zone = repeat(1:Z, inner = SEG))
+	write_timeseries(path, setup,
+		TimeSeriesOutput("nse", dfNse, nse;
+			annual = annual_sum(nse, inputs), total = true, reconstruct = true))
 	return nothing
 end
 
@@ -800,21 +796,9 @@ function write_power_balance_benders(path::AbstractString, inputs::Dict, setup::
 		powerbalance *= ModelScalingFactor
 	end
 
-	dfPowerBalance.AnnualSum .= powerbalance * inputs["omega"]
-
-	if setup["WriteOutputs"] == "annual"
-		CSV.write(joinpath(path, "power_balance.csv"), dfPowerBalance)
-	else
-		dfPowerBalance = hcat(dfPowerBalance, DataFrame(powerbalance, :auto))
-		auxNew_Names = [Symbol("BalanceComponent"); Symbol("Zone"); Symbol("AnnualSum"); [Symbol("t$t") for t in 1:T]]
-		rename!(dfPowerBalance, auxNew_Names)
-		CSV.write(joinpath(path, "power_balance.csv"), dftranspose(dfPowerBalance, false), writeheader = false)
-
-		if setup["OutputFullTimeSeries"] == 1 && setup["TimeDomainReduction"] == 1
-			write_full_time_series_reconstruction(path, setup, dfPowerBalance, "power_balance")
-			@info("Writing Full Time Series for Power Balance")
-		end
-	end
+	write_timeseries(path, setup,
+		TimeSeriesOutput("power_balance", dfPowerBalance[!, [:BalanceComponent, :Zone]],
+			powerbalance; annual = annual_sum(powerbalance, inputs), reconstruct = true))
 	return nothing
 end
 
@@ -835,23 +819,13 @@ function write_transmission_flows_benders(path::AbstractString, inputs::Dict, se
 		flow *= ModelScalingFactor
 	end
 
-	filepath = joinpath(path, "flow.csv")
-	if setup["WriteOutputs"] == "annual"
-		dfFlow.AnnualSum = flow * inputs["omega"]
-		total = DataFrame(["Total" sum(dfFlow.AnnualSum)], [:Line, :AnnualSum])
-		dfFlow = vcat(dfFlow, total)
-		CSV.write(filepath, dfFlow)
-	else
-		dfFlow = hcat(dfFlow, DataFrame(flow, :auto))
-		auxNew_Names = [Symbol("Line"); [Symbol("t$t") for t in 1:T]]
-		rename!(dfFlow, auxNew_Names)
-		CSV.write(filepath, dftranspose(dfFlow, false), writeheader = false)
-
-		if setup["OutputFullTimeSeries"] == 1 && setup["TimeDomainReduction"] == 1
-			write_full_time_series_reconstruction(path, setup, dfFlow, "flow")
-			@info("Writing Full Time Series for Transmission Flows")
-		end
-	end
+	# The full CSV time series has no AnnualSum or Total; only the annual file does.
+	# The long layout always has flow_annual.
+	with_annual = long_layout_active() || setup["WriteOutputs"] == "annual"
+	write_timeseries(path, setup,
+		TimeSeriesOutput("flow", dfFlow, flow;
+			annual = with_annual ? annual_sum(flow, inputs) : nothing,
+			total = with_annual, reconstruct = true))
 	return nothing
 end
 
@@ -872,26 +846,9 @@ function write_transmission_losses_benders(path::AbstractString, inputs::Dict, s
 		tlosses *= ModelScalingFactor
 	end
 
-	dfTLosses.AnnualSum = tlosses * inputs["omega"]
-
-	if setup["WriteOutputs"] == "annual"
-		total = DataFrame(["Total" sum(dfTLosses.AnnualSum)], [:Line, :AnnualSum])
-		dfTLosses = vcat(dfTLosses, total)
-		CSV.write(joinpath(path, "tlosses.csv"), dfTLosses)
-	else
-		dfTLosses = hcat(dfTLosses, DataFrame(tlosses, :auto))
-		auxNew_Names = [Symbol("Line"); Symbol("AnnualSum"); [Symbol("t$t") for t in 1:T]]
-		rename!(dfTLosses, auxNew_Names)
-		total = DataFrame(["Total" sum(dfTLosses.AnnualSum) fill(0.0, (1, T))], auxNew_Names)
-		total[:, 3:(T + 2)] .= sum(tlosses, dims = 1)
-		dfTLosses = vcat(dfTLosses, total)
-		CSV.write(joinpath(path, "tlosses.csv"), dftranspose(dfTLosses, false), writeheader = false)
-
-		if setup["OutputFullTimeSeries"] == 1 && setup["TimeDomainReduction"] == 1
-			write_full_time_series_reconstruction(path, setup, dfTLosses, "tlosses")
-			@info("Writing Full Time Series for Time Losses")
-		end
-	end
+	write_timeseries(path, setup,
+		TimeSeriesOutput("tlosses", dfTLosses, tlosses;
+			annual = annual_sum(tlosses, inputs), total = true, reconstruct = true))
 	return nothing
 end
 
@@ -909,32 +866,10 @@ function write_emissions_benders(path::AbstractString, inputs::Dict, setup::Dict
 
 	scale_factor = setup["ParameterScale"] == 1 ? ModelScalingFactor : 1
 
-	dfEmissions = DataFrame(Zone = 1:Z, AnnualSum = Array{Float64}(undef, Z))
-	for i in 1:Z
-		dfEmissions[i, :AnnualSum] = sum(inputs["omega"] .* emissions_by_zone[i, :]) * scale_factor
-	end
-
-	if setup["WriteOutputs"] == "annual"
-		total = DataFrame(["Total" sum(dfEmissions.AnnualSum)], [:Zone; :AnnualSum])
-		dfEmissions = vcat(dfEmissions, total)
-		CSV.write(joinpath(path, "emissions.csv"), dfEmissions)
-	else
-		dfEmissions = hcat(dfEmissions, DataFrame(emissions_by_zone * scale_factor, :auto))
-		auxNew_Names = [Symbol("Zone"); Symbol("AnnualSum"); [Symbol("t$t") for t in 1:T]]
-		rename!(dfEmissions, auxNew_Names)
-		total = DataFrame(["Total" sum(dfEmissions[!, :AnnualSum]) fill(0.0, (1, T))], :auto)
-		for t in 1:T
-			total[:, t + 2] .= sum(dfEmissions[:, Symbol("t$t")][1:Z])
-		end
-		rename!(total, auxNew_Names)
-		dfEmissions = vcat(dfEmissions, total)
-		CSV.write(joinpath(path, "emissions.csv"), dftranspose(dfEmissions, false), writeheader = false)
-
-		if setup["OutputFullTimeSeries"] == 1 && setup["TimeDomainReduction"] == 1
-			write_full_time_series_reconstruction(path, setup, dfEmissions, "emissions")
-			@info("Writing Full Time Series for Emissions")
-		end
-	end
+	annual = [sum(inputs["omega"] .* emissions_by_zone[i, :]) * scale_factor for i in 1:Z]
+	write_timeseries(path, setup,
+		TimeSeriesOutput("emissions", DataFrame(Zone = 1:Z), emissions_by_zone * scale_factor;
+			annual, total = true, reconstruct = true))
 
 	return nothing
 end
@@ -991,7 +926,7 @@ function write_fuel_consumption_plant_benders(path::AbstractString, inputs::Dict
 		end
 	end
 
-	CSV.write(joinpath(path, "Fuel_cost_plant.csv"), dfPlantFuel)
+	write_table(path, "Fuel_cost_plant", dfPlantFuel)
 end
 
 @doc raw"""
@@ -1011,13 +946,8 @@ function write_fuel_consumption_ts_benders(path::AbstractString, inputs::Dict, s
 
 	dfPlantFuel_TS = DataFrame(Resource = inputs["RESOURCE_NAMES"][HAS_FUEL])
 	tempts = benders_bundle.fuel_ts[HAS_FUEL, :] .* scale_factor
-	dfPlantFuel_TS = hcat(dfPlantFuel_TS, DataFrame(tempts, [Symbol("t$t") for t in 1:T]))
-	CSV.write(joinpath(path, "FuelConsumption_plant_MMBTU.csv"), dftranspose(dfPlantFuel_TS, false), header = false)
-
-	if setup["OutputFullTimeSeries"] == 1 && setup["TimeDomainReduction"] == 1
-		write_full_time_series_reconstruction(path, setup, dfPlantFuel_TS, "FuelConsumption_plant_MMBTU")
-		@info("Writing Full Time Series for Fuel Consumption")
-	end
+	write_timeseries(path, setup,
+		TimeSeriesOutput("FuelConsumption_plant_MMBTU", dfPlantFuel_TS, tempts; reconstruct = true))
 end
 
 @doc raw"""
@@ -1032,7 +962,7 @@ function write_fuel_consumption_tot_benders(path::AbstractString, inputs::Dict, 
 	scale_factor = setup["ParameterScale"] == 1 ? ModelScalingFactor : 1
 	dfFuel = DataFrame(Fuel = fuel_types, AnnualSum = zeros(fuel_number))
 	dfFuel.AnnualSum .+= benders_bundle.fuel_total .* scale_factor
-	CSV.write(joinpath(path, "FuelConsumption_total_MMBTU.csv"), dfFuel)
+	write_table(path, "FuelConsumption_total_MMBTU", dfFuel)
 end
 
 @doc raw"""
@@ -1044,14 +974,8 @@ Write locational marginal prices (LMPs) from Benders subproblem duals.
 function write_price_benders(path::AbstractString, inputs::Dict, setup::Dict, price::Matrix)
     T = inputs["T"]
     Z = inputs["Z"]
-    dfPrice = DataFrame(Zone = 1:Z)
-    dfPrice = hcat(dfPrice, DataFrame(price, :auto))
-    rename!(dfPrice, [Symbol("Zone"); [Symbol("t$t") for t in 1:T]])
-    CSV.write(joinpath(path, "prices.csv"), dftranspose(dfPrice, false), writeheader = false)
-    if setup["OutputFullTimeSeries"] == 1 && setup["TimeDomainReduction"] == 1
-        write_full_time_series_reconstruction(path, setup, dfPrice, "prices")
-        @info("Writing Full Time Series for Price")
-    end
+    write_timeseries(path, setup,
+        TimeSeriesOutput("prices", DataFrame(Zone = 1:Z), price; reconstruct = true))
     return nothing
 end
 
@@ -1064,14 +988,8 @@ Write reliability prices (shadow prices on NSE capacity constraints) from Bender
 function write_reliability_benders(path::AbstractString, inputs::Dict, setup::Dict, reliability::Matrix)
     T = inputs["T"]
     Z = inputs["Z"]
-    dfReliability = DataFrame(Zone = 1:Z)
-    dfReliability = hcat(dfReliability, DataFrame(reliability, :auto))
-    rename!(dfReliability, [Symbol("Zone"); [Symbol("t$t") for t in 1:T]])
-    CSV.write(joinpath(path, "reliability.csv"), dftranspose(dfReliability, false), header = false)
-    if setup["OutputFullTimeSeries"] == 1 && setup["TimeDomainReduction"] == 1
-        write_full_time_series_reconstruction(path, setup, dfReliability, "reliability")
-        @info("Writing Full Time Series for Reliability")
-    end
+    write_timeseries(path, setup,
+        TimeSeriesOutput("reliability", DataFrame(Zone = 1:Z), reliability; reconstruct = true))
     return nothing
 end
 
@@ -1096,13 +1014,8 @@ function write_storagedual_benders(path::AbstractString, inputs::Dict, setup::Di
     scale_factor = setup["ParameterScale"] == 1 ? ModelScalingFactor : 1
     storagedual_scaled = storagedual[stored_ids, :] .* scale_factor
     dfStorageDual = DataFrame(Resource = inputs["RESOURCE_NAMES"][stored_ids], Zone = zones[stored_ids])
-    dfStorageDual = hcat(dfStorageDual, DataFrame(storagedual_scaled, :auto))
-    rename!(dfStorageDual, [Symbol("Resource"); Symbol("Zone"); [Symbol("t$t") for t in 1:T]])
-    CSV.write(joinpath(path, "storagebal_duals.csv"), dftranspose(dfStorageDual, false), writeheader = false)
-    if setup["OutputFullTimeSeries"] == 1 && setup["TimeDomainReduction"] == 1
-        write_full_time_series_reconstruction(path, setup, dfStorageDual, "storagebal_duals")
-        @info("Writing Full Time Series for Storage Balance Duals")
-    end
+    write_timeseries(path, setup,
+        TimeSeriesOutput("storagebal_duals", dfStorageDual, storagedual_scaled; reconstruct = true))
     return nothing
 end
 
@@ -1250,7 +1163,7 @@ function write_capacityfactor_benders(path::AbstractString, inputs::Dict, setup:
     CF_GEN = intersect(union(THERM_ALL, VRE, HYDRO_RES, MUST_RUN, VRE_STOR, ELECTROLYZER), EXISTING)
     df.CapacityFactor[CF_GEN] .= (df.AnnualSum[CF_GEN] ./ df.Capacity[CF_GEN]) ./ sum(weight)
 
-    CSV.write(joinpath(path, "capacityfactor.csv"), df)
+    write_table(path, "capacityfactor", df)
     return nothing
 end
 
@@ -1269,7 +1182,9 @@ function write_ucommit_benders(path::AbstractString, inputs::Dict, setup::Dict,
     gen = inputs["RESOURCES"]
     df = DataFrame(Resource = inputs["RESOURCE_NAMES"][COMMIT], Zone = zone_id.(gen[COMMIT]),
         AnnualSum = data * inputs["omega"])
-    write_temporal_data(df, data, path, setup, filename)
+    write_timeseries(path, setup,
+		TimeSeriesOutput(filename, df[!, [:Resource, :Zone]], data;
+			annual = df.AnnualSum, total = true, reconstruct = true))
     return nothing
 end
 
@@ -1285,7 +1200,7 @@ function write_co2_cap_benders(path::AbstractString, inputs::Dict, setup::Dict, 
     if setup["ParameterScale"] == 1
         dfCO2Price.CO2_Price .*= ModelScalingFactor  # Convert M$/kton to $/ton
     end
-    CSV.write(joinpath(path, "CO2_prices_and_penalties.csv"), dfCO2Price)
+    write_table(path, "CO2_prices_and_penalties", dfCO2Price)
     return nothing
 end
 

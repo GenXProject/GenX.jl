@@ -16,28 +16,8 @@ function write_transmission_losses(path::AbstractString,
     corridors, tlosses = fold_lines_to_corridors(inputs, tlosses)
     dfTLosses = DataFrame(Line = corridors)
 
-    dfTLosses.AnnualSum = tlosses * inputs["omega"]
-
-    if setup["WriteOutputs"] == "annual"
-        total = DataFrame(["Total" sum(dfTLosses.AnnualSum)], [:Line, :AnnualSum])
-        dfTLosses = vcat(dfTLosses, total)
-        CSV.write(joinpath(path, "tlosses.csv"), dfTLosses)
-    else
-        dfTLosses = hcat(dfTLosses, DataFrame(tlosses, :auto))
-        auxNew_Names = [Symbol("Line"); Symbol("AnnualSum"); [Symbol("t$t") for t in 1:T]]
-        rename!(dfTLosses, auxNew_Names)
-        total = DataFrame(["Total" sum(dfTLosses.AnnualSum) fill(0.0, (1, T))],
-            auxNew_Names)
-        total[:, 3:(T + 2)] .= sum(tlosses, dims = 1)
-        dfTLosses = vcat(dfTLosses, total)
-        CSV.write(joinpath(path, "tlosses.csv"),
-            dftranspose(dfTLosses, false),
-            writeheader = false)
-
-        if setup["OutputFullTimeSeries"] == 1 && setup["TimeDomainReduction"] == 1
-            write_full_time_series_reconstruction(path, setup, dfTLosses, "tlosses")
-            @info("Writing Full Time Series for Time Losses")
-        end
-    end
+    write_timeseries(path, setup,
+        TimeSeriesOutput("tlosses", dfTLosses, tlosses;
+            annual = annual_sum(tlosses, inputs), total = true, reconstruct = true))
     return nothing
 end

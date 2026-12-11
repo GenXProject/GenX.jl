@@ -32,10 +32,10 @@ function write_multi_stage_costs(outpath::String, settings_d::Dict;
     warn_if_not_converged(settings_d, stats_d)
 
     for (stage_file, summary_file) in [
-        ("costs.csv", "costs_multi_stage.csv"),
-        ("costs_undiscounted.csv", "costs_undiscounted_multi_stage.csv")]
-        paths = [joinpath(outpath, "results_p$p", stage_file) for p in 1:num_stages]
-        present = isfile.(paths)
+        ("costs", "costs_multi_stage"),
+        ("costs_undiscounted", "costs_undiscounted_multi_stage")]
+        paths = [joinpath(outpath, "results_p$p") for p in 1:num_stages]
+        present = [has_table(path, stage_file) for path in paths]
         # None present is normal: cost output can be switched off entirely.
         # Some present is not, and silently writing no summary would hide it.
         if !all(present)
@@ -45,12 +45,12 @@ function write_multi_stage_costs(outpath::String, settings_d::Dict;
             continue
         end
 
-        costs_d = [load_dataframe(f) for f in paths]
+        costs_d = [read_table(path, stage_file) for path in paths]
         df_costs = DataFrame(Costs = costs_d[1][!, :Costs])
         for p in 1:num_stages
             df_costs[!, Symbol("TotalCosts_p$p")] = costs_d[p][!, :Total]
         end
-        CSV.write(joinpath(outpath, summary_file), df_costs)
+        write_table(outpath, summary_file, df_costs)
     end
 end
 

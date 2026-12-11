@@ -4,6 +4,12 @@ Modules = [GenX]
 Pages = ["write_outputs.jl", "choose_output_dir.jl", "dftranspose.jl"]
 ```
 
+## Output sinks and time series
+```@autodocs
+Modules = [GenX]
+Pages = ["output_sinks.jl", "timeseries_output.jl"]
+```
+
 ## Write Status
 ```@autodocs
 Modules = [GenX]

@@ -15,6 +15,8 @@ jobs:
       matrix:
         version:
           - "1.10"  # LTS
+          - "1.11"
+          - "1.12"
           - '1'     # latest stable
         os:
           - ubuntu-latest

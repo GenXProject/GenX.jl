@@ -19,18 +19,14 @@ function write_hourly_matching_slack(path::AbstractString,
         dfHM_slack.Penalty .*= ModelScalingFactor^2 # Convert Million $ to $
     end
 
-    if setup["WriteOutputs"] == "annual"
-        CSV.write(joinpath(path, "HourlyMatching_slack_and_penalties.csv"), dfHM_slack)
-    else     # setup["WriteOutputs"] == "full"
-        temp_HM_slack = transpose(value.(EP[:vHMSlack]))
-        if setup["ParameterScale"] == 1
-            temp_HM_slack .*= ModelScalingFactor # Convert GW to MW
-        end
-        dfHM_slack = hcat(dfHM_slack,
-            DataFrame(temp_HM_slack, [Symbol("t$t") for t in 1:T]))
-        CSV.write(joinpath(path, "HourlyMatching_slack_and_penalties.csv"),
-            dftranspose(dfHM_slack, false),
-            writeheader = false)
+    temp_HM_slack = transpose(value.(EP[:vHMSlack]))
+    if setup["ParameterScale"] == 1
+        temp_HM_slack .*= ModelScalingFactor # Convert GW to MW
     end
+    # AnnualSum (the weighted annual slack) and Penalty are per-constraint columns: the CSV
+    # keeps them in this order, and the long layout writes them to the "_annual" table.
+    write_timeseries(path, setup,
+        TimeSeriesOutput("HourlyMatching_slack_and_penalties", dfHM_slack,
+            temp_HM_slack; nkeys = 1, annual_layout = true))
     return nothing
 end

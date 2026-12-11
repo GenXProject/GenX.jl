@@ -50,11 +50,10 @@ function write_curtailment(path::AbstractString, inputs::Dict, setup::Dict, EP::
 
     curtailment *= scale_factor
 
-    df = DataFrame(Resource = resources,
-        Zone = zones,
-        AnnualSum = zeros(G))
-    df.AnnualSum = curtailment * weight
+    df = DataFrame(Resource = resources, Zone = zones)
 
-    write_temporal_data(df, curtailment, path, setup, "curtailment")
+    write_timeseries(path, setup,
+        TimeSeriesOutput("curtailment", df, curtailment;
+            annual = curtailment * weight, total = true, reconstruct = true))
     return nothing
 end

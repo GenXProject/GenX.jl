@@ -9,14 +9,7 @@ function write_angles(path::AbstractString, inputs::Dict, setup::Dict, EP::Model
 
     dfAngles = DataFrame(Zone = 1:Z)
     angles = value.(EP[:vANGLE])
-    dfAngles = hcat(dfAngles, DataFrame(angles, :auto))
 
-    auxNew_Names = [Symbol("Zone"); [Symbol("t$t") for t in 1:T]]
-    rename!(dfAngles, auxNew_Names)
-
-    ## Linear configuration final output
-    CSV.write(joinpath(path, "angles.csv"),
-        dftranspose(dfAngles, false),
-        writeheader = false)
+    write_timeseries(path, setup, TimeSeriesOutput("angles", dfAngles, angles))
     return nothing
 end

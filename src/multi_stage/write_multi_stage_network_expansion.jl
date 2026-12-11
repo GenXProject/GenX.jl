@@ -15,7 +15,7 @@ function write_multi_stage_network_expansion(outpath::String, settings_d::Dict)
 
     for p in 1:num_stages
         inpath = joinpath(outpath, "results_p$p")
-        trans_capacities_d[p] = load_dataframe(joinpath(inpath, "network_expansion.csv"))
+        trans_capacities_d[p] = read_table(inpath, "network_expansion")
     end
 
     # Set first column of output DataFrame as line IDs
@@ -27,5 +27,5 @@ function write_multi_stage_network_expansion(outpath::String, settings_d::Dict)
             :New_Trans_Capacity]
     end
 
-    CSV.write(joinpath(outpath, "network_expansion_multi_stage.csv"), df_trans_cap)
+    write_table(outpath, "network_expansion_multi_stage", df_trans_cap)
 end

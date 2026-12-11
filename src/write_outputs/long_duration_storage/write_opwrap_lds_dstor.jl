@@ -23,10 +23,6 @@ function write_opwrap_lds_dstor(path::AbstractString, inputs::Dict, setup::Dict,
         dsoc *= ModelScalingFactor
     end
 
-    dfdStorage = hcat(dfdStorage, DataFrame(dsoc, :auto))
-    auxNew_Names = [Symbol("Resource"); Symbol("Zone"); [Symbol("w$t") for t in 1:W]]
-    rename!(dfdStorage, auxNew_Names)
-    CSV.write(joinpath(path, "dStorage.csv"),
-        dftranspose(dfdStorage, false),
-        header = false)
+    write_timeseries(path, setup,
+        TimeSeriesOutput("dStorage", dfdStorage, dsoc; time_prefix = "w"))
 end
