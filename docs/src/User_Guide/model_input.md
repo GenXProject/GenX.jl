@@ -72,7 +72,7 @@ This input file contains input parameters related to: 1) definition of model zon
 | z* (Network map) **OR** Start\_Zone, End\_Zone | See below |
 |Line\_Max\_Flow\_MW | Existing capacity of the inter-regional transmission line.|
 |**NetworkExpansion = 1**||
-|Line\_Max\_Reinforcement\_MW |Maximum allowable capacity addition to the existing transmission line. **Note**: on a corridor with `Discrete_Build = 1` this budget is consumed entirely by the discrete new lines (it sets how many are created); the corridor receives no continuous reinforcement.|
+|Line\_Max\_Stage\_Reinforcement\_MW |Maximum capacity that can be added to the transmission line within one stage, in single-stage and multi-stage runs alike (a single-stage run has one stage). Negative values (`-1` by convention) mean the line cannot be expanded. In multi-stage runs, Line\_Max\_Flow\_Possible\_MW also caps the line's total capacity across stages. The old name, Line\_Max\_Reinforcement\_MW, is deprecated but still accepted. **Note**: on a corridor with `Discrete_Build = 1` this budget is consumed entirely by the discrete new lines (it sets how many are created); the corridor receives no continuous reinforcement.|
 |Line\_Reinforcement\_Cost\_per\_MWyr | Cost of adding new capacity to the inter-regional transmission line.|
 |**DC\_OPF = 1**||
 |Line\_Voltage\_kV | Line voltage in kV. Used with the reactance to derive the line susceptance, $\mathcal{B}_l = \mathrm{kV}^2 / X$.|
@@ -95,7 +95,7 @@ This input file contains input parameters related to: 1) definition of model zon
 |DerateCapRes\_* | [0,1] value represents the derating of the firm transmission capacity for the capacity reserve margin constraint. * represents the number of the capacity reserve margin constraint.|
 |**MultiStage == 1**|
 |Capital\_Recovery\_Period  |Capital recovery period (in years) used for determining overnight capital costs from annualized investment costs for network transmission line expansion.  |
-|Line\_Max\_Flow\_Possible\_MW  |Maximum possible line flow in the current model period. Overrides Line\_Max\_Reinforcement\_MW, which is not used when performing multi-stage modeling.  |
+|Line\_Max\_Flow\_Possible\_MW  |Maximum total capacity of the line, summed over existing capacity and all expansion across stages. Line\_Max\_Stage\_Reinforcement\_MW still limits the capacity added within each stage.  |
 
 There are two interfaces implemented for specifying the network topology itself: a matrix interface and a list interface.
 Only one choice is permitted in a given file.
