@@ -9,8 +9,10 @@ function load_network_data!(setup::Dict, path::AbstractString, inputs_nw::Dict)
     filename = "Network.csv"
     network_var = load_dataframe(joinpath(path, filename))
     # Line_Max_Reinforcement_MW is the deprecated name of Line_Max_Stage_Reinforcement_MW.
+    # The column is read only when NetworkExpansion = 1.
     rename_deprecated_column!(network_var, filename,
-        :Line_Max_Stage_Reinforcement_MW, :Line_Max_Reinforcement_MW)
+        :Line_Max_Stage_Reinforcement_MW, :Line_Max_Reinforcement_MW;
+        required = setup["NetworkExpansion"] == 1)
 
     # If there are any discrete-build lines, rebuild the network_var dataframe so that each
     # discrete new line becomes its own row (with its own flow variable downstream). Everything

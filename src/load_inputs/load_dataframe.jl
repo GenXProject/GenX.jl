@@ -77,15 +77,16 @@ end
 
 @doc raw"""
     rename_deprecated_column!(df::DataFrame, filename::AbstractString,
-        preferred::Symbol, deprecated::Symbol)
+        preferred::Symbol, deprecated::Symbol; required::Bool = false)
 
 Accept a deprecated column name as a synonym for its preferred name. If `df` has the
 `deprecated` column but not the `preferred` one, the column is renamed to `preferred` and a
 deprecation message naming the preferred column is printed. If both columns are present, an error
-is raised, since it is unclear which to use. Otherwise `df` is left unchanged.
+is raised, since it is unclear which to use. If neither is present, an error naming the file and
+the preferred column is raised when `required` is true; otherwise `df` is left unchanged.
 """
 function rename_deprecated_column!(df::DataFrame, filename::AbstractString,
-        preferred::Symbol, deprecated::Symbol)
+        preferred::Symbol, deprecated::Symbol; required::Bool = false)
     cols = Symbol.(names(df))
     has_preferred = preferred in cols
     has_deprecated = deprecated in cols
@@ -98,6 +99,9 @@ function rename_deprecated_column!(df::DataFrame, filename::AbstractString,
             :rename_deprecated_column!,
             force = true)
         rename!(df, deprecated => preferred)
+    elseif !has_preferred && required
+        error("File $filename is missing the required column $preferred " *
+              "(or its deprecated synonym $deprecated).")
     end
     return df
 end

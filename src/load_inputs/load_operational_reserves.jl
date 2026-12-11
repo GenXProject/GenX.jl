@@ -10,8 +10,10 @@ function load_operational_reserves!(setup::Dict, path::AbstractString, inputs::D
 
     gen = inputs["RESOURCES"]
 
-    rename_deprecated_column!(res_in, filename, :Reg_Req_Percent_Demand, :Reg_Req_Percent_Load)
-    rename_deprecated_column!(res_in, filename, :Rsv_Req_Percent_Demand, :Rsv_Req_Percent_Load)
+    rename_deprecated_column!(res_in, filename,
+        :Reg_Req_Percent_Demand, :Reg_Req_Percent_Load; required = true)
+    rename_deprecated_column!(res_in, filename,
+        :Rsv_Req_Percent_Demand, :Rsv_Req_Percent_Load; required = true)
 
     # Regulation requirement as a percent of hourly demand; here demand is the total across all model zones
     inputs["pReg_Req_Demand"] = float(res_in[1, :Reg_Req_Percent_Demand])
