@@ -3,9 +3,37 @@ module TestVREStor
 using Test
 include(joinpath(@__DIR__, "utilities.jl"))
 
+# costs.csv splits cFix into cInv and cFom. Check that they add up, in total and
+# in every zone, and that cInv is the investment the model built, including every
+# co-located VRE+storage component.
+function test_costs_inv_fom(EP, inputs, genx_setup)
+    settings = GenX.default_settings()
+    merge!(settings, genx_setup)
+    df = mktempdir() do dir
+        redirect_stdout(devnull) do
+            GenX.write_costs(dir, inputs, settings, EP)
+        end
+        CSV.read(joinpath(dir, "costs.csv"), DataFrame)
+    end
+    row(k) = df[findfirst(==(k), df.Costs), :]
+    for c in ["Total"; filter(n -> startswith(n, "Zone"), names(df))]
+        @test row("cInv")[c] + row("cFom")[c]≈row("cFix")[c] rtol=1e-12 atol=1e-9
+    end
+    inv_totals = [:eTotalCInv, :eTotalCInvEnergy, :eTotalCInvCharge,
+        :eTotalCInvDC, :eTotalCInvSolar, :eTotalCInvWind, :eTotalCInvStor,
+        :eTotalCInvElec, :eTotalCInvCharge_DC, :eTotalCInvDischarge_DC,
+        :eTotalCInvCharge_AC, :eTotalCInvDischarge_AC]
+    inv = sum(value(EP[k]) for k in inv_totals if haskey(EP, k))
+    scale2 = genx_setup["ParameterScale"] == 1 ? GenX.ModelScalingFactor^2 : 1.0
+    @test row("cInv").Total≈inv * scale2 rtol=1e-10
+    # the cases build new co-located capacity, so the split is not trivially zero
+    @test row("cInv").Total > 0
+    @test row("cFom").Total > 0
+end
+
 function test_case(test_path, obj_true, genx_setup)
     # Run the case and get the objective value and tolerance
-    EP, _, _ = redirect_stdout(devnull) do
+    EP, inputs, _ = redirect_stdout(devnull) do
         run_genx_case_testing(test_path, genx_setup)
     end
     obj_test = objective_value(EP)
@@ -19,6 +47,8 @@ function test_case(test_path, obj_true, genx_setup)
     obj_test = round_from_tol!(obj_test, optimal_tol)
     optimal_tol = round_from_tol!(optimal_tol, optimal_tol)
     write_testlog(test_path, obj_test, optimal_tol, test_result)
+
+    test_costs_inv_fom(EP, inputs, genx_setup)
 
     return nothing
 end

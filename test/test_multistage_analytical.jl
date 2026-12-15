@@ -122,6 +122,15 @@ end
                                STAGE_LENS[p] * fom_annual(p) rtol=1e-6
         @test undisc["cVar"] ≈ STAGE_LENS[p] * var_annual(p) rtol=1e-6
         @test undisc["cFuel"] ≈ STAGE_LENS[p] * fuel_annual(p) rtol=1e-6
+
+        # cFix split into its investment and fixed O&M parts
+        @test disc["cInv"] ≈ df(p) * annuity(p) * inv_annual(p) rtol=1e-6
+        @test disc["cFom"] ≈ df(p) * opexmult(p) * fom_annual(p) rtol=1e-6
+        @test undisc["cInv"] ≈ paym(p) * inv_annual(p) rtol=1e-6
+        @test undisc["cFom"] ≈ STAGE_LENS[p] * fom_annual(p) rtol=1e-6
+        for c in (disc, undisc)
+            @test c["cInv"] + c["cFom"] ≈ c["cFix"] rtol=1e-12
+        end
     end
 
     # The discounted stage total is what the objective charges for that stage.

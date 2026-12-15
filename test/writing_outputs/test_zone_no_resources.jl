@@ -30,7 +30,9 @@ function prepare_costs_true()
          "cUnmetRsv" 0.0 0.0 0.0;
          "cNetworkExp" 0.0 0.0 0.0;
          "cUnmetPolicyPenalty" 0.0 0.0 0.0;
-         "cCO2" 0.0 0.0 0.0],
+         "cCO2" 0.0 0.0 0.0;
+         "cInv" 0.0 0.0 0.0;
+         "cFom" 0.0 0.0 0.0],
         [:Costs, :Total, :Zone1, :Zone2])
 
     df[!, :Costs] = convert(Vector{String}, df[!, :Costs])
