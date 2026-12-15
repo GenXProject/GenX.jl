@@ -88,7 +88,8 @@ function write_capacity(path::AbstractString, inputs::Dict, setup::Dict, EP::Mod
             if i in inputs["RET_CAP_STOR"]
                 retcapenergy[i] = value(EP[:vRETCAPENERGY_VS][i])
             end
-            existingcapenergy[i] = existing_cap_mwh(gen[i]) # multistage functionality doesn't exist yet for VRE-storage resources
+            existingcapenergy[i] = MultiStage == 1 ? value(EP[:vEXISTINGCAPENERGY_VS][i]) :
+                                   existing_cap_mwh(gen[i])
         end
     end
 

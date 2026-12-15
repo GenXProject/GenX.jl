@@ -12,7 +12,7 @@ function default_settings()
         "VirtualChargeDischargeCost" => 1,  # $/MWh
         "MinCapReq" => 0,
         "MaxCapReq" => 0,
-        "ParameterScale" => 1,
+        "ParameterScale" => 0,
         "WriteShadowPrices" => 0,
         "UCommit" => 0,
         "TimeDomainReduction" => 0,
@@ -28,8 +28,7 @@ function default_settings()
         "HydrogenMinimumProduction" => 0,
         "EnableJuMPStringNames" => false,
         "EnableJuMPDirectModel" => true,
-        "HourlyMatching" => 0,
-        "HydrogenHourlyMatching" => 0,
+        "HourlyMatchingRequirement" => 0,
         "DC_OPF" => 0,
         "WriteOutputs" => "full",
         "ComputeConflicts" => 0,
@@ -38,7 +37,14 @@ function default_settings()
         "ResourcePoliciesFolder" => "policy_assignments",
         "SystemFolder" => "system",
         "PoliciesFolder" => "policies",
-        "ObjScale" => 1)
+        "Benders" => 0,
+        "ObjScale" => 1,
+        "LDES_Feasible" => 0,
+        "DiscreteInvestments" => 0,
+        "Bilinear_DC_OPF" => 0,
+        "Markets" => 0,
+        "MarketDualFlow" => 1 # Allows simultaneous market purchase and sale in the same time step; set to 0 to enforce exclusive buy/sell (MILP).
+        )
 end
 
 @doc raw"""
@@ -93,7 +99,15 @@ function validate_settings!(settings::Dict{Any, Any})
     end
 
     if settings["EnableJuMPStringNames"] == 0 && settings["ComputeConflicts"] == 1
+        @warn """EnableJuMPStringNames is turned off but ComputeConflicts is on. Computing 
+        conflicts requires JuMP string names. Resetting EnableJuMPStringNames to 1 """
         settings["EnableJuMPStringNames"] = 1
+    end
+
+    if settings["Bilinear_DC_OPF"] == 1 && settings["DC_OPF"] == 0
+        @warn """The Bilinear_DC_OPF setting is only relevant when DC_OPF = 1.
+        Setting DC_OPF = 1 to enable Bilinear_DC_OPF."""
+        settings["DC_OPF"] = 1
     end
 end
 
@@ -115,6 +129,8 @@ function default_writeoutput()
         "WriteFuelConsumption" => true,
         "WriteFusion" => true,
         "WriteHourlyMatchingPrices" => true,
+        "WriteHourlyMatchingRevenue" => true,
+        "WriteHourlyMatchingSlack" => true,
         "WriteHydrogenPrices" => true,
         "WriteMaintenance" => true,
         "WriteMaxCapReq" => true,
@@ -176,10 +192,35 @@ end
 function default_settings_multistage()
     Dict{Any, Any}("NumStages" => 3,
         "StageLengths" => [10, 10, 10],
-        "WACC" => 0.045,
+        "DiscountRate" => 0.045,
         "ConvergenceTolerance" => 0.01,
         "Myopic" => 1,
         "WriteIntermittentOutputs" => 0)
+end
+
+"""
+    resolve_discount_rate_setting!(model_settings::Dict, settings_path::String)
+
+Accept the former name `WACC` for the general discount rate.
+
+The setting was called `WACC`, which collided with the per-resource `WACC`
+column of `Resource_multistage_data.csv`: the first is the planner's time value
+of money, the second a technology's cost of capital. They were never the same
+quantity. The setting is now `DiscountRate`; `WACC` is still read so existing
+cases keep working, with a warning.
+"""
+function resolve_discount_rate_setting!(model_settings::Dict, settings_path::String)
+    haskey(model_settings, "WACC") || return nothing
+    if haskey(model_settings, "DiscountRate")
+        error("$settings_path sets both DiscountRate and WACC. WACC is the " *
+              "former name for the same setting, so keep DiscountRate and " *
+              "remove WACC.")
+    end
+    @warn "$settings_path uses WACC for the general discount rate. That " *
+          "setting is now called DiscountRate; WACC still works but will be " *
+          "removed. Note the per-resource WACC column is a different quantity."
+    model_settings["DiscountRate"] = pop!(model_settings, "WACC")
+    return nothing
 end
 
 @doc raw"""
@@ -198,6 +239,7 @@ settings dictionary.
 function configure_settings_multistage(settings_path::String)
     println("Configuring Multistage Settings")
     model_settings = isfile(settings_path) ? YAML.load(open(settings_path)) : Dict{Any, Any}()
+    resolve_discount_rate_setting!(model_settings, settings_path)
 
     settings = default_settings_multistage()
     merge!(settings, model_settings)

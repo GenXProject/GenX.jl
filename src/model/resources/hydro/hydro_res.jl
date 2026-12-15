@@ -126,7 +126,10 @@ function hydro_res!(EP::Model, inputs::Dict, setup::Dict)
 
     ### Constratints ###
 
-    if representative_periods > 1 && !isempty(inputs["STOR_HYDRO_LONG_DURATION"])
+    # Long-duration hydro uses its own start-of-period balance (cHydroReservoirLongDurationStorageStart)
+    # when modeling several representative periods, or a single one in a Benders subproblem
+    # (`SubPeriod_Index`), where it is linked to the planning problem.
+    if (representative_periods > 1 || haskey(inputs, "SubPeriod_Index")) && !isempty(inputs["STOR_HYDRO_LONG_DURATION"])
         CONSTRAINTSET = STOR_HYDRO_SHORT_DURATION
     else
         CONSTRAINTSET = HYDRO_RES
@@ -189,6 +192,9 @@ function hydro_res!(EP::Model, inputs::Dict, setup::Dict)
     @expression(EP, eGenerationByHydroRes[z = 1:Z, t = 1:T], # the unit is GW
         sum(EP[:vP][y, t] for y in HYDRO_RES_BY_ZONE[z]))
     add_similar_to_expression!(EP[:eGenerationByZone], eGenerationByHydroRes)
+
+    # Add generation to total generation by zone
+    add_similar_to_expression!(EP[:eMaxMarketExportByZone], eGenerationByHydroRes)
 end
 
 @doc raw"""
