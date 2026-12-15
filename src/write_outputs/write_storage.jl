@@ -38,7 +38,8 @@ function write_storage(path::AbstractString, inputs::Dict, setup::Dict, EP::Mode
     stored_ids = convert(Vector{Int}, vcat(STOR_ALL, HYDRO_RES, FLEX, VS_STOR))
     df = DataFrame(Resource = resources[stored_ids],
         Zone = zones[stored_ids])
-    df.AnnualSum = stored * weight
 
-    write_temporal_data(df, stored, path, setup, "storage")
+    write_timeseries(path, setup,
+        TimeSeriesOutput("storage", df, stored;
+            annual = stored * weight, total = true, reconstruct = true))
 end

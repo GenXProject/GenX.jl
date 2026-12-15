@@ -14,7 +14,7 @@ function write_multi_stage_capacities_charge(outpath::String, settings_d::Dict)
 
     for p in 1:num_stages
         inpath = joinpath(outpath, "results_p$p")
-        capacities_d[p] = load_dataframe(joinpath(inpath, "capacity.csv"))
+        capacities_d[p] = read_table(inpath, "capacity")
     end
 
     # Set first column of DataFrame as resource names from the first stage
@@ -29,5 +29,5 @@ function write_multi_stage_capacities_charge(outpath::String, settings_d::Dict)
         df_cap[!, Symbol("EndChargeCap_p$p")] = capacities_d[p][!, :EndChargeCap]
     end
 
-    CSV.write(joinpath(outpath, "capacities_charge_multi_stage.csv"), df_cap)
+    write_table(outpath, "capacities_charge_multi_stage", df_cap)
 end

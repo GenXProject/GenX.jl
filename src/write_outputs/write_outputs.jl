@@ -23,10 +23,18 @@ function write_outputs(EP::Model, path::AbstractString, setup::Dict, inputs::Dic
         mkpath(path)
     end
 
-    if setup["OutputFullTimeSeries"] == 1
+    sink = output_sink(path, setup)
+    if setup["OutputFullTimeSeries"] == 1 && sink isa FileSink
         mkpath(joinpath(path, setup["OutputFullTimeSeriesFolder"]))
     end
 
+    return with_output_sink(sink) do
+        write_outputs_to_sink(EP, path, setup, inputs)
+    end
+end
+
+# Body of write_outputs, run with the output sink active
+function write_outputs_to_sink(EP::Model, path::AbstractString, setup::Dict, inputs::Dict)
     # https://jump.dev/MathOptInterface.jl/v0.9.10/apireference/#MathOptInterface.TerminationStatusCode
     status = termination_status(EP)
 
@@ -50,6 +58,7 @@ function write_outputs(EP::Model, path::AbstractString, setup::Dict, inputs::Dic
     write_system_env_summary(path)
 
     output_settings_d["WriteStatus"] && write_status(path, inputs, setup, EP)
+    write_time_index(path, inputs)  # companion table for long-layout time series
 
     # linearize and re-solve model if duals are not available but ShadowPrices are requested
     if !has_duals(EP) && setup["WriteShadowPrices"] == 1
@@ -522,41 +531,6 @@ function write_outputs(EP::Model, path::AbstractString, setup::Dict, inputs::Dic
     println("Wrote outputs to $path")
 
     return path
-end # END output()
-
-"""
-	write_annual(fullpath::AbstractString, dfOut::DataFrame)
-
-Internal function for writing annual outputs. 
-"""
-function write_annual(fullpath::AbstractString, dfOut::DataFrame)
-    push!(dfOut, ["Total" 0 sum(dfOut[!, :AnnualSum], init = 0.0)])
-    CSV.write(fullpath, dfOut)
-    return nothing
-end
-
-"""
-	write_fulltimeseries(fullpath::AbstractString, dataOut::Matrix{Float64}, dfOut::DataFrame)
-
-Internal function for writing full time series outputs. This function wraps the instructions for creating the full time series output files. 
-"""
-function write_fulltimeseries(fullpath::AbstractString,
-        dataOut::Matrix{Float64},
-        dfOut::DataFrame)
-    T = size(dataOut, 2)
-    dfOut = hcat(dfOut, DataFrame(dataOut, :auto))
-    auxNew_Names = [Symbol("Resource");
-                    Symbol("Zone");
-                    Symbol("AnnualSum");
-                    [Symbol("t$t") for t in 1:T]]
-    rename!(dfOut, auxNew_Names)
-    total = DataFrame(
-        ["Total" 0 sum(dfOut[!, :AnnualSum], init = 0.0) fill(0.0, (1, T))], auxNew_Names)
-    total[!, 4:(T + 3)] .= sum(dataOut, dims = 1, init = 0.0)
-    dfOut = vcat(dfOut, total)
-
-    CSV.write(fullpath, dftranspose(dfOut, false), writeheader = false)
-    return dfOut
 end
 
 """
@@ -600,32 +574,6 @@ function write_system_env_summary(path::AbstractString)
     YAML.write_file(joinpath(path, "system_summary.yml"), env_summary)
 end
 
-# used by ucommit. Could be used by more functions as well.
-function _create_annualsum_df(inputs::Dict, set::Vector{Int64}, data::Matrix{Float64})
-    resources = inputs["RESOURCE_NAMES"][set]
-    zones = inputs["R_ZONES"][set]
-    weight = inputs["omega"]
-    df_annual = DataFrame(Resource = resources, Zone = zones)
-    df_annual.AnnualSum = data * weight
-    return df_annual
-end
-
-function write_temporal_data(
-        df_annual, data, path::AbstractString, setup::Dict, filename::AbstractString)
-    filepath = joinpath(path, filename * ".csv")
-    if setup["WriteOutputs"] == "annual"
-        # df_annual is expected to have an AnnualSum column.
-        write_annual(filepath, df_annual)
-    else # setup["WriteOutputs"] == "full"
-        df_full = write_fulltimeseries(filepath, data, df_annual)
-        if setup["OutputFullTimeSeries"] == 1 && setup["TimeDomainReduction"] == 1
-            write_full_time_series_reconstruction(path, setup, df_full, filename)
-            @info("Writing Full Time Series for "*filename)
-        end
-    end
-    return nothing
-end
-
 @doc raw"""write_full_time_series_reconstruction(path::AbstractString,
                             setup::Dict,
                             DF::DataFrame,
@@ -646,13 +594,16 @@ This function is called when output files with time series data (e.g. power.csv,
 - `setup` (Dict): Case setup
 - `DF` (DataFrame): DataFrame to be reconstructed
 - `name` (String): Name desired for the .csv file
+- `compress` (Bool): write a gzipped `.csv.gz` file instead
 
 """
 function write_full_time_series_reconstruction(
-        path::AbstractString, setup::Dict, DF::DataFrame, name::String)
+        path::AbstractString, setup::Dict, DF::DataFrame, name::String;
+        compress::Bool = false)
     FullTimeSeriesFolder = setup["OutputFullTimeSeriesFolder"]
     output_path = joinpath(path, FullTimeSeriesFolder)
     dfOut_full = full_time_series_reconstruction(path, setup, dftranspose(DF, false))
-    CSV.write(joinpath(output_path, "$name.csv"), dfOut_full, header = false)
+    filename = compress ? "$name.csv.gz" : "$name.csv"
+    CSV.write(joinpath(output_path, filename), dfOut_full; header = false, compress)
     return nothing
 end
