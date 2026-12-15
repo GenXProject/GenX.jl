@@ -241,7 +241,7 @@ function morris(EP::Model,
 
         EP = generate_model(setup, inputs, OPTIMIZER)
         #EP, solve_time = solve_model(EP, setup)
-        redirect_stdout((() -> optimize!(EP)), open("/dev/null", "w"))
+        redirect_stdout(() -> optimize!(EP), devnull)
         [objective_value(EP)]
     end
 

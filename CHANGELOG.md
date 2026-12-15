@@ -85,6 +85,9 @@ dependency.
 - `costs.csv` now accounts for every term that reaches the objective function, so `cTotal` equals the sum of its component rows. Capacity-reserve-margin virtual charge and discharge costs join `cVar`; the hourly matching slack, the multi-stage retrofit lifetime slack, and the two long-duration storage slack penalties (`eObjSlack`, `eObjSlackVreStor`) join `cUnmetPolicyPenalty`. Start-up fuel is now summed over all resources, matching `eTotalCFuelStart`.
 - Corrected the resource set used for co-located VRE+storage AC discharge variable O&M in `eTotalCVarStor` (`vre_stor.jl`). The term summed `eCVar_Discharge_AC` over `AC_CHARGE` instead of `AC_DISCHARGE`, so resources with `STOR_AC_DISCHARGE` set but not `STOR_AC_CHARGE` (or vice versa) were charged the wrong AC discharge O&M in the objective function. No example system exercises this path, as all co-located cases set both flags to 0.
 - `costs.csv` now includes the electrolyzer component's fixed cost (`eTotalCFixElec`) in the system-wide `cFix` total. Previously this term was counted in the per-zone columns but omitted from the `Total` column, so the zone columns did not sum to the total for co-located VRE+storage resources with an electrolyzer component.
+- The Method of Morris failed on Windows with a `SystemError`: it silenced each solve
+by opening `/dev/null`, which only exists on Linux and macOS. It now uses
+Julia's `devnull`.
 
 ### Deprecated
 - The `Min_Power` column of `Hydro.csv` and `min_power(r::Hydro)` are deprecated in favour of `Min_Flow` and `min_flow(r::Hydro)`, since the value is a minimum outflow (generation plus spillage). `Min_Power` is still read when `Min_Flow` is absent (#864).
