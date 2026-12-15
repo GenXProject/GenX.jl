@@ -2,6 +2,52 @@
 
 The table below summarizes the units of each output variable reported as part of the various CSV files produced after each model run. The reported units are also provided. If a result file includes time-dependent values, the value will not include the hour weight in it. An annual sum ("AnnualSum") column/row will be provided whenever it is possible (e.g., `emissions.csv`).
 
+## Output formats
+
+By default every output is a CSV file in the results folder. Two settings in `genx_settings.yml` change this:
+
+```yaml
+OutputSink: files        # files (default) | duckdb
+TimeSeriesFormat: csv    # csv (default) | csv.gz | parquet; used when OutputSink is files
+```
+
+| Setting | Time-series outputs | Other outputs |
+| :------ | :------------------ | :------------ |
+| `TimeSeriesFormat: csv` | `power.csv`, ... in the transposed layout described below | CSV |
+| `TimeSeriesFormat: csv.gz` | `power.csv.gz`, ...: the same files, gzip-compressed | CSV |
+| `TimeSeriesFormat: parquet` | `power.parquet` and `power_annual.parquet`, ... in the long layout | CSV |
+| `OutputSink: duckdb` | tables `power` and `power_annual`, ... in the long layout | tables in the same database |
+
+Parquet and DuckDB output both use the DuckDB package, which is installed with GenX. With `OutputSink: duckdb`, `TimeSeriesFormat` is ignored (GenX warns if it is set). The database is written to a temporary file that replaces `results.duckdb` only once every output has been written, so a failed run leaves the previous database in place.
+
+The multi-stage summaries (`capacities_multi_stage`, `costs_multi_stage`, ...) read each stage's results the way the current settings write them, so files left in a stage folder by an earlier run with another `OutputSink` are not used. With `OutputSink: duckdb` the completed DDP statistics are also stored as the table `stats_multi_stage`; `stats_multi_stage.csv`, which is updated during the run, is always written.
+
+### Time-series layouts
+
+Time-series outputs (`power`, `charge`, `storage`, `prices`, `flow`, `emissions`, ...) hold one value per series (a resource, zone, line, ...) and time step.
+
+In the **transposed CSV layout** each series is a column. The first rows identify the series (e.g. `Resource`, then `Zone`), an `AnnualSum` row gives its weighted annual total where that makes sense, and the remaining rows `t1`, `t2`, ... are the time steps. A `Total` column sums the series. With `WriteOutputs: annual`, outputs that have an annual sum are written instead with one row per series and an `AnnualSum` column.
+
+In the **long layout** (Parquet and DuckDB) each output is split into two tables:
+
+- `<name>`: the identifying columns (e.g. `Resource`, `Zone`), a time column and `Value`, with one row per series and time step. The time column is `Time_Index` for hourly outputs, `Rep_Period_Index` for per-representative-period outputs (`dStorage`) and `Period_Index` for per-modeled-period outputs (`StorageInit`). `StorageEvol` has one value per hour of the modeled horizon, in `Full_Time_Index`: hour `h` of modeled period `n` is `Full_Time_Index = hours_per_period * (n - 1) + h`. Not written with `WriteOutputs: annual` for outputs that have an annual sum.
+- `<name>_annual`: one row per series, with the identifying columns, any other per-series columns and `AnnualSum`. Written in both `WriteOutputs` modes for outputs that have an annual sum or other per-series columns: for example `emissions_annual` holds each zone's CO2 prices, and `ReserveMargin_slack_and_penalties_annual` holds each constraint's `AnnualSum` and `Penalty`.
+
+Each table has the same columns whatever `WriteOutputs` is. A few quirks of the CSV files are not carried over: `market` and `market_annual` are keyed by `Market` (the full-mode CSV calls it `Resource`), `flow_annual` is written in full mode too, and the `unmet` row of `reserves_annual` is written in both modes, with its annual sum weighted like the shortfall penalty (the CSV sums it unweighted).
+
+There is no `Total` row or column; compute totals from the tables. A `time_index` table gives each `Time_Index` its representative period (`Rep_Period_Index`) and weight (`Weight`), so that, for example, the annual sum is `SUM(Value * Weight)` grouped by series.
+
+With time domain reduction and `OutputFullTimeSeries: 1`, the full-year reconstruction is written to the `OutputFullTimeSeriesFolder` folder in the same format. In DuckDB it is a view, `<name>_full`, over the representative-period table, so the full year is not stored twice.
+
+For example, with DuckDB:
+
+```sql
+-- annual generation by zone
+SELECT Zone, SUM(AnnualSum) FROM power_annual GROUP BY Zone;
+-- hourly prices in zone 1
+SELECT Time_Index, Value FROM prices WHERE Zone = 1 ORDER BY Time_Index;
+```
+
 ## 1 Default output files
 
 ### 1.1 capacity.csv
@@ -46,6 +92,69 @@ Reports optimal objective function value and contribution of each term by zone.
 | cNetworkExp |Total cost of network expansion |USD |
 | cEmissionsRevenue |Total and zonal emissions revenue |USD |
 | cEmissionsCost |Total an zonal emissions cost |USD |
+| cMarketPurchase |Total annual cost of electricity bought from the external market (`Markets: 1`) |USD |
+| cMarketSales |Total annual revenue from electricity sold to the external market, as a negative cost (`Markets: 1`) |USD |
+
+For every row that can be attributed to a resource, the zone columns sum to the
+`Total` column, and `cTotal` is the sum of its component rows.
+
+Three rows have no per-resource attribution (`cUnmetRsv`, `cNetworkExp` and
+`cUnmetPolicyPenalty`) and are written as empty cells in the zone columns, since
+those costs are system-wide. Empty cells read back as missing values while the
+column stays numeric. The `cTotal` row is therefore the one row whose zone
+columns do not sum to its `Total`: the difference is exactly the sum of these
+three system-wide rows.
+
+`cGridConnection`, written for co-located VRE+storage resources, is a memo: it
+repeats the grid-connection portion of `cFix` and is not added to `cTotal`.
+
+!!! note "Multi-stage runs"
+    In multi-stage runs `costs.csv` is written once per stage, under
+    `results_p1`, `results_p2` and so on, and reports **discounted** costs: the
+    present value at the start of the modeling horizon, which is what the
+    objective function weighs. A companion `costs_undiscounted.csv` reports the
+    same stage as a cash flow.
+
+### 1.2.1 costs\_undiscounted.csv
+
+*Multi-stage runs only.* The same rows as `costs.csv`, expressed as cash flows
+over the stage with no time value applied:
+
+* investment is the annuity multiplied by the number of payments falling inside
+  the modeling horizon;
+* fixed O&M and operating costs are the annual figure multiplied by the number of
+  years in the stage.
+
+Undiscounted costs are therefore always larger than their discounted
+counterparts.
+
+### 1.2.2 costs\_multi\_stage.csv
+
+*Multi-stage runs only.* Written to the top-level results directory, with one
+column per stage (`TotalCosts_p1`, `TotalCosts_p2`, …) holding that stage's
+`Total` column. `costs_undiscounted_multi_stage.csv` does the same for the
+undiscounted files.
+
+No further scaling is applied here, because the per-stage files are already
+final. Summing a row across the stage columns of `costs_multi_stage.csv`
+therefore gives the cost over the whole horizon, in present value at its start.
+
+!!! note "Comparing myopic and perfect foresight"
+    Both files include the investment annuities that fall beyond the stage being
+    solved. Under myopic foresight the objective charges only a single year of
+    each annuity, so the remaining payments are added back when reporting;
+    without that the two foresight modes would not be comparable. A consequence
+    is that in myopic runs the reported `cTotal` deliberately exceeds the
+    stage's own objective value.
+
+    Under perfect foresight the reported `cTotal`, summed across stages, is the
+    cost of the trajectory the algorithm converged on. This can differ slightly
+    from the final upper bound in `stats_multi_stage.csv`, which records the best
+    bound seen during iteration rather than the cost of the final forward pass.
+    The two agree to within the convergence tolerance. If the algorithm stops
+    at its iteration limit instead, the costs describe the final forward pass
+    rather than an optimal trajectory, and a warning is issued when the cost
+    files are written.
 
 ### 1.3 emissions.csv
 
@@ -157,6 +266,10 @@ This file includes the renewable/clean credit revenue earned by each generator l
 ### 2.8 SubsidyRevenue.csv
 
 This file includes subsidy revenue earned if a generator specified Min\_Cap is provided in the input file. GenX will print this file only the shadow price can be obtained form the solver. Do not confuse this with the Minimum Capacity Carveout constraint, which is for a subset of generators, and a separate revenue term will be calculated in other files. The unit is USD.
+
+### 2.9 market.csv
+
+GenX writes this file when `Markets: 1`. It reports the electricity each zone buys from (`Market_Buy_z`) and sells to (`Market_Sell_z`) the external market in each time step, in MW, with the weighted annual sum in MWh in the `AnnualSum` row. Zones without a market report zeros. `Net_Purchase` is the system-wide total purchases minus total sales; a negative value means the system is a net seller. With `OutputFullTimeSeries: 1` and time domain reduction, the full time series is also written. The purchases and sales also appear as `Market_Buy` and `Market_Sell` rows in `power_balance.csv`, and their costs as `cMarketPurchase` and `cMarketSales` in `costs.csv`.
 
 ## 3. Resources-specific outputs
 

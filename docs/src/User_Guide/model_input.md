@@ -20,7 +20,7 @@ All input files are in CSV format. Running the GenX model requires a minimum of 
 </ol>
 ```
  
-Additionally, the user may need to specify eight more **settings-specific** input files based on model configuration and type of scenarios of interest:
+Additionally, the user may need to specify more **settings-specific** input files based on model configuration and type of scenarios of interest:
 1. Operational\_reserves.csv: specify operational reserve requirements as a function of demand and renewables generation and penalty for not meeting these requirements.
 2. Energy\_share\_requirement.csv: specify regional renewable portfolio standard and clean energy standard style policies requiring minimum energy generation from qualifying resources.
 3. CO2\_cap.csv: specify regional CO2 emission limits.
@@ -32,6 +32,9 @@ Additionally, the user may need to specify eight more **settings-specific** inpu
 9. Hydrogen\_demand.csv: specify regional hydrogen production requirements.
 10. Hourly\_matching\_requirement.csv: specify hourly matching policies requiring minimum generation from qualifying resources in each model timestep. The second row specifies the hourly matching target percentage for each hourly matching constraint, and the remaining rows specify the participating demand to be matched in each timestep.
 11. Hourly\_matching\_requirement\_zonal.csv: Optional. Specify demand participating in hourly matching requirements as a fraction of total demand in each model region.
+12. Zones\_markets.csv: specify which zones trade with an external electricity market, and their hourly purchase and sale limits (`Markets: 1`).
+13. Market\_price.csv: specify time-series of the prices at which market zones buy from and sell to the market (`Markets: 1`).
+14. Market\_emissions.csv: specify time-series of the CO2 emission rate of electricity bought from the market (`Markets: 1`).
 
 !!! note "Note"
     Names of the input files are case sensitive.
@@ -69,8 +72,16 @@ This input file contains input parameters related to: 1) definition of model zon
 | z* (Network map) **OR** Start\_Zone, End\_Zone | See below |
 |Line\_Max\_Flow\_MW | Existing capacity of the inter-regional transmission line.|
 |**NetworkExpansion = 1**||
-|Line\_Max\_Reinforcement\_MW |Maximum allowable capacity addition to the existing transmission line.|
+|Line\_Max\_Reinforcement\_MW |Maximum allowable capacity addition to the existing transmission line. **Note**: on a corridor with `Discrete_Build = 1` this budget is consumed entirely by the discrete new lines (it sets how many are created); the corridor receives no continuous reinforcement.|
 |Line\_Reinforcement\_Cost\_per\_MWyr | Cost of adding new capacity to the inter-regional transmission line.|
+|**DC\_OPF = 1**||
+|Line\_Voltage\_kV | Line voltage in kV. Used with the reactance to derive the line susceptance, $\mathcal{B}_l = \mathrm{kV}^2 / X$.|
+|Line\_Reactance\_Ohms | Line reactance $X$ in Ohms.|
+|Angle\_Limit\_Rad | Maximum voltage phase-angle difference across the line, in radians.|
+|**DiscreteInvestments = 1**||
+|Discrete\_Build | {0,1} Whether this corridor hosts discrete, fixed-size new lines (each with a binary build decision) instead of continuous reinforcement. Strongly recommended for greenfield corridors under DC-OPF — see [DC-OPF and Transmission Expansion](@ref).|
+|New\_Line\_Cap\_Size\_MW | MW capacity of each discrete new line on the corridor. Required when `DiscreteInvestments = 1`.|
+|BigM | Big-M used to relax the flow–angle coupling on an unbuilt candidate line. Only used when `DC_OPF = 1` and `Bilinear_DC_OPF = 0`. Defaults to `10 × New_Line_Cap_Size_MW` if the column is absent.|
 |**Trans\_Loss\_Segments = 1**||
 |Line\_Loss\_Percentage | fractional transmission loss for each transmission line||
 |**Trans\_Loss\_Segments > 1**||
@@ -189,6 +200,10 @@ Each file contains cost and performance parameters for various generators and ot
 ---
 |**Column Name** | **Description**|
 | :------------ | :-----------|
+|**DiscreteInvestments = 1**||
+|Discrete\_Build|{0,1}, Indicates if a resource should be built in discrete quantities| 
+| |Discrete\_Build = 1: requires new capacity and retired capacity to be in increments of the unit's `Cap_Size` (default of 1 MW if not defined by user). Results in a mixed-integer program. Useful for high resolution spacial models| 
+|||Discrete\_Build = 0: new and retired capacity decisions are continuous for the given unit|
 |**ModelingToGenerateAlternatives = 1**||
 |MGA |Eligibility of the technology for Modeling To Generate Alternative (MGA) run. |
 ||1 = Technology is available for the MGA run.|
@@ -276,7 +291,8 @@ Each file contains cost and performance parameters for various generators and ot
 ---
 |**Column Name** | **Description**|
 | :------------ | :-----------|
-|Min\_Power |[0,1], The minimum generation level for a unit as a fraction of total capacity. This value cannot be higher than the smallest time-dependent CF value for a resource in `Generators_variability.csv`.|
+|Min\_Flow |[0,1], The minimum outflow (power generation plus spillage) in every hour, as a fraction of total capacity. **Note**: setting a value greater than the time-dependent CF values for a resource in `Generators_variability.csv` can result in an infeasible model, because the unit might not be able to generate enough power and/or discharge enough water to meet the minimum flow requirement. Always double check the variability data before running the model.|
+|Min\_Power |[0,1], **DEPRECATED** (use `Min_Flow` instead). Retained for backwards compatibility; behaves identically to `Min_Flow`.|
 |Ramp\_Up\_Percentage |[0,1], Maximum increase in power output from between two periods (typically hours), reported as a fraction of nameplate capacity.|
 |Ramp\_Dn\_Percentage |[0,1], Maximum decrease in power output from between two periods (typically hours), reported as a fraction of nameplate capacity.|
 |Hydro\_Energy\_to\_Power\_Ratio  |The rated number of hours of reservoir hydro storage at peak discharge power output. (hours). |
@@ -650,14 +666,7 @@ In addition to the files described above, the `resources` folder can contain add
 |Min\_Retired\_Cap\_Charge_DC\_MW  |Minimum required charge capacity retirements in the current model period for storage resources with `STOR_DC_CHARGE = 2`. This field can be used to enforce lifetime retirements of existing capacity.|
 |Min\_Retired\_Cap\_Discharge_AC\_MW  |Minimum required discharge capacity retirements in the current model period for storage resources with `STOR_AC_DISCHARGE = 2`. This field can be used to enforce lifetime retirements of existing capacity.|
 |Min\_Retired\_Cap\_Charge_AC\_MW  |Minimum required charge capacity retirements in the current model period for storage resources with `STOR_AC_CHARGE = 2`. This field can be used to enforce lifetime retirements of existing capacity.|
-| WACC\_DC | The line-specific weighted average cost of capital for the inverter component. |
-| WACC\_Solar | The line-specific weighted average cost of capital for the solar PV component. |
-| WACC\_Wind | The line-specific weighted average cost of capital for the wind component. |
-| WACC\_Elec | The line-specific weighted average cost of capital for the electrolyzer component. |
-| WACC\_Discharge\_DC | The line-specific weighted average cost of capital for the discharging DC storage component with `STOR_DC_DISCHARGE = 2`. |
-| WACC\_Charge\_DC | The line-specific weighted average cost of capital for the charging DC storage component with `STOR_DC_CHARGE = 2`. |
-| WACC\_Discharge\_AC | The line-specific weighted average cost of capital for the discharging AC storage component with `STOR_AC_DISCHARGE = 2`. |
-| WACC\_Charge\_AC | The line-specific weighted average cost of capital for the charging AC storage component with `STOR_AC_CHARGE = 2`. |
+| WACC\_DC, WACC\_Solar, WACC\_Wind, WACC\_Elec, WACC\_Discharge\_DC, WACC\_Charge\_DC, WACC\_Discharge\_AC, WACC\_Charge\_AC | *Optional, not used in discounting.* Component-specific costs of capital, accepted for backwards compatibility. Multi-stage investment annuities are discounted at the general discount rate in `multi_stage_settings.yml`; see the multi-stage input documentation. |
 
 #### 1.5 Generator\_variability.csv
 
@@ -842,3 +851,46 @@ This file contains inputs specifying regional hydrogen production requirements. 
 |Constraint\_Description| Names of hydrogen demand constraints; not to be read by model, but used as a helpful notation to the model user. |
 |Hydrogen\_Demand\_kt| Hydrogen production requirements in 1,000 tons|
 |PriceCap| Price of hydrogen per metric ton (USD/t)|
+
+### 2.9 Zones\_markets.csv
+
+This file is needed if `Markets: 1` in `genx_settings.yml`, and is read from the `system` folder. It lists the zones that are connected to an external electricity market, which they can buy from and sell to at the hourly prices in `Market_price.csv`. Purchases enter the zone's power balance as supply and sales as demand. In each time step, a zone cannot sell more than its own generation plus its net imports from other zones, less its share of transmission losses. Purchases therefore serve the zone's own demand and storage charging, and cannot be passed on to other zones.
+
+###### Table 30: Structure of the Zones\_markets.csv file
+---
+|**Column Name** | **Description**|
+| :------------ | :-----------|
+|Zone| Zone index, an integer from 1 to the number of zones. Each zone may appear at most once; zones that are not listed have no market.|
+|Market| 1 if the zone is connected to the market, 0 otherwise.|
+|Market\_Max\_Buy| Maximum electricity the zone can buy from the market in each time step [MW]. Ignored if `Market` is 0.|
+|Market\_Max\_Sell| Maximum electricity the zone can sell to the market in each time step [MW]. Ignored if `Market` is 0.|
+
+By default (`MarketDualFlow: 1`) a zone may buy and sell in the same time step. Since purchases cost the buy price and sales earn the sell price, this only pays if the sell price is above the buy price, so the inputs should not have such hours. 
+Note: With `MarketDualFlow: 0` a binary variable makes each zone either buy or sell in each time step, which turns the model into a mixed-integer program and cannot be used with Benders decomposition.
+
+### 2.10 Market\_price.csv
+
+This file is needed if `Markets: 1`. It gives the hourly prices of the external market, and must have one row per time step. With time domain reduction, the file is read from the `TimeDomainReductionFolder`, where it is written for the representative periods (see `ClusterMarketPrices` in [Time-domain reduction](@ref)).
+
+###### Table 31: Structure of the Market\_price.csv file
+---
+|**Column Name** | **Description**|
+| :------------ | :-----------|
+|Time\_Index| Index defining time step in the model.|
+|BuyPrice\_*z*| Price paid for electricity bought from the market in zone *z* [\$/MWh].|
+|SellPrice\_*z*| Price received for electricity sold to the market in zone *z* [\$/MWh].|
+
+Columns are matched to zones by their suffix *z* and may be given in any order. Every zone with `Market = 1` in `Zones_markets.csv` must have both a `BuyPrice_z` and a `SellPrice_z` column; columns for other zones are optional and not used.
+
+### 2.11 Market\_emissions.csv
+
+This file is needed if `Markets: 1`. It gives the hourly CO2 emission rate assigned to electricity bought from the market, and must have one row per time step. Like `Market_price.csv`, it is read from the `TimeDomainReductionFolder` when time domain reduction is used.
+
+###### Table 32: Structure of the Market\_emissions.csv file
+---
+|**Column Name** | **Description**|
+| :------------ | :-----------|
+|Time\_Index| Index defining time step in the model.|
+|CO2\_tons\_MWh\_*z*| Emission rate of electricity bought from the market in zone *z* [tCO2/MWh].|
+
+Emissions from purchases are added to the buying zone's emissions, in `emissions.csv` and in the CO2 cap (`CO2Cap` 1, 2 or 3). Sales are not credited, because the emissions of the electricity sold are already counted at the resources that generated it. A market zone without a `CO2_tons_MWh_z` column is given a rate of 0, with a warning.

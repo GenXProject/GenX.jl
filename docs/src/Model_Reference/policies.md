@@ -36,3 +36,8 @@ GenX.hydrogen_demand!
 GenX.load_hourly_matching_requirement!
 GenX.hourly_matching!
 ```
+
+## Markets
+```@docs
+GenX.markets!
+```
