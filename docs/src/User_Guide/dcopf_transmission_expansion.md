@@ -80,9 +80,8 @@ capacity across stages.
 
 Set `DiscreteInvestments: 1` in `genx_settings.yml` and mark a corridor with `Discrete_Build = 1`.
 Discrete lines are built only when `NetworkExpansion: 1`; with expansion off, `Discrete_Build` is
-ignored and each corridor stays one fixed line with its existing capacity. Discrete transmission
-builds are not yet supported in multi-stage runs: with `MultiStage: 1`, any `Discrete_Build = 1` line
-stops the run with an error.
+ignored and each corridor stays one fixed line with its existing capacity. Multi-stage runs are
+covered in [Discrete builds in multi-stage runs](@ref) below.
 GenX then represents expansion on that corridor as one or more **fixed-size new lines**, each with a
 binary build decision $x_l \in \{0,1\}$ (`vNEW_TRANS_LINES`) and each contributing
 `New_Line_Cap_Size_MW` of capacity when built:
@@ -103,6 +102,38 @@ If there is existing capacity defined in the network CSV, this is treated as its
 all and the corridor consists solely of its candidate lines (see scenario 5 below for why). Lines marked with `Discrete_Build = 1` are not able to expand continuously. A corridor cannot be both continuously reinforced and
 discretely expanded. If `Line_Max_Stage_Reinforcement_MW` is not an integer multiple of
 `New_Line_Cap_Size_MW`, GenX warns and rounds down.
+
+### Discrete builds in multi-stage runs
+
+With `MultiStage: 1`, the candidate lines of a discrete corridor are its candidates for **all
+stages together**: a line built in one stage is existing capacity in every later stage, stays in
+service there (including in the DC-OPF constraints), and cannot be built again. The number of
+candidate lines is therefore set by the most the corridor can ever gain,
+
+```
+n_new = floor((Line_Max_Flow_Possible_MW - Line_Max_Flow_MW) / New_Line_Cap_Size_MW)
+```
+
+and two limits apply to each corridor:
+
+- **Per stage**: the lines built in one stage add at most `Line_Max_Stage_Reinforcement_MW`.
+- **In total**: the corridor's capacity, summed over its existing line and all of its candidate
+  lines, stays within `Line_Max_Flow_Possible_MW`.
+
+For example, a corridor with `Line_Max_Flow_MW = 100`, `Line_Max_Flow_Possible_MW = 300`,
+`Line_Max_Stage_Reinforcement_MW = 100` and `New_Line_Cap_Size_MW = 100` gets two candidate lines;
+each stage may build one of them, and after two builds the corridor is full.
+
+Stages are linked line by line, so every stage must split each discrete corridor into the same
+lines: give it the same `Discrete_Build`, `New_Line_Cap_Size_MW`, `Line_Max_Flow_MW` and
+`Line_Max_Flow_Possible_MW` in each stage's `Network.csv` (`Line_Max_Flow_MW` of later stages is
+replaced by the capacity carried over from the previous stage anyway). GenX stops with an error
+otherwise. `Line_Max_Stage_Reinforcement_MW` and the costs may differ between stages.
+
+Discrete builds work in myopic runs (`Myopic: 1`) and with Benders decomposition (`Benders: 1`,
+myopic or perfect foresight). Dual dynamic programming (`Myopic: 0`, `Benders: 0`) builds its cuts
+from the duals of each stage's linking constraints, which a model with binary build decisions does
+not have, so it stops with an error when any line has `Discrete_Build = 1`.
 
 **Symmetry breaking for discrete new lines.** Parallel candidate lines on the same corridor (i.e., generated from the same line of the `Network.csv`) are identical, so any subset of
 size $k$ is an equivalent solution — a degeneracy that could slow down branch-and-bound. GenX

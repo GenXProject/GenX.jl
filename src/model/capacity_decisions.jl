@@ -292,6 +292,8 @@ function transmission_capacity_decisions!(EP::Model, inputs::Dict, setup::Dict)
             for l in DISCRETE_BUILD_LINES
                 add_to_expression!(eAvail_Trans_Cap[l], vNEW_TRANS_LINES[l] * inputs["Line_Reinforcement_Cap_Size"][l])
             end
+            # Whether each candidate line is in service, used by the DC-OPF constraints
+            discrete_line_online!(EP, inputs)
         end
     else
         @expression(EP, eAvail_Trans_Cap[l = 1:L], eTransMax[l]+EP[:vZERO])

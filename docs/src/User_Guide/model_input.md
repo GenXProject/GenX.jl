@@ -72,14 +72,14 @@ This input file contains input parameters related to: 1) definition of model zon
 | z* (Network map) **OR** Start\_Zone, End\_Zone | See below |
 |Line\_Max\_Flow\_MW | Existing capacity of the inter-regional transmission line.|
 |**NetworkExpansion = 1**||
-|Line\_Max\_Stage\_Reinforcement\_MW |Maximum capacity that can be added to the transmission line within one stage, in single-stage and multi-stage runs alike (a single-stage run has one stage). Negative values (`-1` by convention) mean the line cannot be expanded. In multi-stage runs, Line\_Max\_Flow\_Possible\_MW also caps the line's total capacity across stages. The old name, Line\_Max\_Reinforcement\_MW, is deprecated but still accepted. **Note**: on a corridor with `Discrete_Build = 1` this budget is consumed entirely by the discrete new lines (it sets how many are created); the corridor receives no continuous reinforcement.|
+|Line\_Max\_Stage\_Reinforcement\_MW |Maximum capacity that can be added to the transmission line within one stage, in single-stage and multi-stage runs alike (a single-stage run has one stage). Negative values (`-1` by convention) mean the line cannot be expanded. In multi-stage runs, Line\_Max\_Flow\_Possible\_MW also caps the line's total capacity across stages. The old name, Line\_Max\_Reinforcement\_MW, is deprecated but still accepted. **Note**: on a corridor with `Discrete_Build = 1` this budget is consumed entirely by the discrete new lines (in a single-stage run it sets how many are created); the corridor receives no continuous reinforcement.|
 |Line\_Reinforcement\_Cost\_per\_MWyr | Cost of adding new capacity to the inter-regional transmission line.|
 |**DC\_OPF = 1**||
 |Line\_Voltage\_kV | Line voltage in kV. Used with the reactance to derive the line susceptance, $\mathcal{B}_l = \mathrm{kV}^2 / X$.|
 |Line\_Reactance\_Ohms | Line reactance $X$ in Ohms.|
 |Angle\_Limit\_Rad | Maximum voltage phase-angle difference across the line, in radians.|
 |**DiscreteInvestments = 1**||
-|Discrete\_Build | {0,1} Whether this corridor hosts discrete, fixed-size new lines (each with a binary build decision) instead of continuous reinforcement. Strongly recommended for greenfield corridors under DC-OPF — see [DC-OPF and Transmission Expansion](@ref). Used only when `NetworkExpansion = 1`; with expansion off, each corridor stays one fixed line. Not yet supported in multi-stage runs: a `MultiStage = 1` run with any `Discrete_Build = 1` line stops with an error.|
+|Discrete\_Build | {0,1} Whether this corridor hosts discrete, fixed-size new lines (each with a binary build decision) instead of continuous reinforcement. Strongly recommended for greenfield corridors under DC-OPF — see [DC-OPF and Transmission Expansion](@ref). Used only when `NetworkExpansion = 1`; with expansion off, each corridor stays one fixed line. In multi-stage runs the corridor's candidate lines serve all stages, Line\_Max\_Flow\_Possible\_MW caps its total capacity and Line\_Max\_Stage\_Reinforcement\_MW what each stage builds; dual dynamic programming does not support discrete builds (use `Myopic = 1` or `Benders = 1`). See [Discrete builds in multi-stage runs](@ref).|
 |New\_Line\_Cap\_Size\_MW | MW capacity of each discrete new line on the corridor. Required when `DiscreteInvestments = 1`.|
 |BigM | Big-M used to relax the flow–angle coupling on an unbuilt candidate line. Only used when `DC_OPF = 1` and `Bilinear_DC_OPF = 0`. Defaults to `10 × New_Line_Cap_Size_MW` if the column is absent.|
 |**Trans\_Loss\_Segments = 1**||
@@ -95,7 +95,7 @@ This input file contains input parameters related to: 1) definition of model zon
 |DerateCapRes\_* | [0,1] value represents the derating of the firm transmission capacity for the capacity reserve margin constraint. * represents the number of the capacity reserve margin constraint.|
 |**MultiStage == 1**|
 |Capital\_Recovery\_Period  |Capital recovery period (in years) used for determining overnight capital costs from annualized investment costs for network transmission line expansion.  |
-|Line\_Max\_Flow\_Possible\_MW  |Maximum total capacity of the line, summed over existing capacity and all expansion across stages. Line\_Max\_Stage\_Reinforcement\_MW still limits the capacity added within each stage.  |
+|Line\_Max\_Flow\_Possible\_MW  |Maximum total capacity of the line, summed over existing capacity and all expansion across stages. Line\_Max\_Stage\_Reinforcement\_MW still limits the capacity added within each stage. On a corridor with `Discrete_Build = 1` it caps the corridor's total over all of its lines, and sets how many candidate lines are created: `floor((Line_Max_Flow_Possible_MW - Line_Max_Flow_MW) / New_Line_Cap_Size_MW)`. |
 
 There are two interfaces implemented for specifying the network topology itself: a matrix interface and a list interface.
 Only one choice is permitted in a given file.

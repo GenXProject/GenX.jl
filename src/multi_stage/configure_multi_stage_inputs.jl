@@ -460,10 +460,13 @@ function configure_multi_stage_inputs(inputs_d::Dict,
         # Scale max_allowed_reinforcement to allow for possibility of deploying maximum reinforcement in each investment stage
         inputs_d["pTrans_Max_Possible"] = inputs_d["pLine_Max_Flow_Possible_MW"]
 
-        # Network lines and zones that are expandable have greater maximum possible line flow than the available capacity of the previous stage as well as available line reinforcement
-        inputs_d["EXPANSION_LINES"] = findall((inputs_d["pLine_Max_Flow_Possible_MW"] .>
-                                               inputs_d["pTrans_Max"]) .&
-                                              (inputs_d["pMax_Line_Reinforcement"] .> 0))
+        # Network lines and zones that are expandable have greater maximum possible line flow than the available capacity of the previous stage as well as available line reinforcement.
+        # Discrete-build candidate lines are built with their binary vNEW_TRANS_LINES instead, so
+        # they are excluded here as in load_network_data!.
+        inputs_d["EXPANSION_LINES"] = setdiff(
+            findall((inputs_d["pLine_Max_Flow_Possible_MW"] .> inputs_d["pTrans_Max"]) .&
+                    (inputs_d["pMax_Line_Reinforcement"] .> 0)),
+            get(inputs_d, "DISCRETE_BUILD_LINES", Int[]))
         # To-Do: Error Handling
         # 1.) Enforce that pLine_Max_Flow_Possible_MW for the first model stage be equal to (for transmission expansion to be disalowed) or greater (to allow transmission expansion) than pTrans_Max in inputs/inputs_p1
     end
@@ -500,6 +503,36 @@ function validate_can_retire_multistage(inputs_dict::Dict, num_stages::Int)
             msg = "Current implementation of multi-stage optimization does not allow resources " *
                   "to switch from can_retire = 0 to can_retire = 1 between stages."
             error(msg)
+        end
+    end
+    return nothing
+end
+
+@doc raw"""
+    validate_discrete_lines_multistage(inputs_dict::Dict, num_stages::Int)
+
+Check that every stage splits its discrete-build corridors into the same lines.
+
+Stages are linked line by line: a line's capacity at the end of one stage is its existing capacity
+in the next. With discrete transmission builds, [`expand_discrete_build_lines`](@ref) splits each
+corridor into one line per candidate, and a candidate built in one stage is existing capacity in
+the next. The split must therefore be the same in every stage, which it is when `Discrete_Build`,
+`New_Line_Cap_Size_MW`, `Line_Max_Flow_MW` and `Line_Max_Flow_Possible_MW` of each discrete-build
+corridor are the same in every stage's `Network.csv`. Throws an error otherwise.
+"""
+function validate_discrete_lines_multistage(inputs_dict::Dict, num_stages::Int)
+    candidate_lines(inputs) = (get(inputs, "LINE_MAP_ORIGINAL", nothing),
+        get(inputs, "DISCRETE_BUILD_LINES", Int[]),
+        [inputs["Line_Reinforcement_Cap_Size"][l]
+         for l in get(inputs, "DISCRETE_BUILD_LINES", Int[])])
+    first_split = candidate_lines(inputs_dict[1])
+    for stage in 2:num_stages
+        if candidate_lines(inputs_dict[stage]) != first_split
+            error("The discrete-build transmission lines of stage $(stage) differ from those of " *
+                  "stage 1. In a multi-stage run, every stage's Network.csv must give each " *
+                  "corridor with Discrete_Build = 1 the same Discrete_Build, " *
+                  "New_Line_Cap_Size_MW, Line_Max_Flow_MW and Line_Max_Flow_Possible_MW, so " *
+                  "that each stage has the same candidate lines.")
         end
     end
     return nothing

@@ -62,6 +62,10 @@ end
         include("test_DCOPF_expansion.jl")
     end
 
+    @testset "Multi Stage discrete transmission" begin
+        include("test_multistage_discrete_transmission.jl")
+    end
+
     @testset "Multi Fuels" begin
         include("test_multifuels.jl")
     end

@@ -195,6 +195,8 @@ function run_genx_case_multistage!(case::AbstractString, mysetup::Dict, optimize
     # check that resources do not switch from can_retire = 0 to can_retire = 1 between stages
     validate_can_retire_multistage(
         inputs_dict, mysetup["MultiStageSettingsDict"]["NumStages"])
+    validate_discrete_lines_multistage(
+        inputs_dict, mysetup["MultiStageSettingsDict"]["NumStages"])
 
     # Prepare folder for results    
     outpath = get_default_output_folder(case)
@@ -303,6 +305,7 @@ function run_genx_case_multistage_benders!(case::AbstractString, mysetup::Dict, 
         compute_cumulative_min_retirements!(inputs_dict, t)
     end
     validate_can_retire_multistage(inputs_dict, num_stages)
+    validate_discrete_lines_multistage(inputs_dict, num_stages)
 
     # Every worker must hold at least one subproblem. A myopic run solves one stage at a time with
     # the same workers, so size the pool for the stage with the fewest representative periods; a

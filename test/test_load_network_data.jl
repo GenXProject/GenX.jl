@@ -105,19 +105,6 @@ end
     @test !haskey(inputs, "LINE_MAP_ORIGINAL")
 end
 
-@testset "Discrete transmission builds are rejected in multi-stage runs" begin
-    discrete_dir = joinpath(@__DIR__, "DCOPF_expansion", "system")
-    setup = merge(SETUP, Dict("DiscreteInvestments" => 1, "MultiStage" => 1))
-    err = try
-        load_network(discrete_dir; setup = setup)
-        nothing
-    catch e
-        e
-    end
-    @test err isa ErrorException
-    @test occursin("multi-stage", err.msg) && occursin("Discrete_Build", err.msg)
-end
-
 @testset "Operational reserves errors name the file that was loaded" begin
     dir = mktempdir()
     src = joinpath(@__DIR__, "three_zones", "system", "Operational_reserves.csv")

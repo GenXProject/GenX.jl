@@ -145,6 +145,14 @@ function run_ddp(outpath::AbstractString, models_d::Dict, setup::Dict, inputs_d:
     num_stages = settings_d["NumStages"]  # Total number of investment planning stages
     EPSILON = settings_d["ConvergenceTolerance"] # Tolerance
     @assert settings_d["Myopic"] == 0 "Myopic must be set to 0 for the DDP algorithm. Update your GenX settings."
+    # The DDP cuts are built from the duals of each stage's linking constraints, which a model
+    # with binary build decisions does not have.
+    if any(!isempty(get(inputs_d[t], "DISCRETE_BUILD_LINES", Int[])) for t in 1:num_stages)
+        error("Discrete transmission builds (Discrete_Build = 1 in Network.csv) are not " *
+              "supported by the dual dynamic programming algorithm (MultiStage = 1, Myopic = 0, " *
+              "Benders = 0), whose cuts need the duals of a linear model. Use a myopic run " *
+              "(Myopic = 1), Benders decomposition (Benders = 1), or set Discrete_Build = 0.")
+    end
 
     start_cap_d, cap_track_d = configure_ddp_dicts(setup, inputs_d[1])
 
