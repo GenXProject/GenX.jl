@@ -354,7 +354,7 @@ function check_same_plan_outputs(benders_path::AbstractString, monolithic_path::
         costs_b, costs_m = read_file(benders_path, file), read_file(monolithic_path, file)
         @test costs_b.Costs == costs_m.Costs
         @test names(costs_b) == names(costs_m)
-        total = costs_m[costs_m.Costs .== "cTotal", :Total][1]
+        total = costs_m[costs_m.Costs .== "Total cost", :Total][1]
         for column in names(costs_m)[2:end]
             b, m = costs_b[!, column], costs_m[!, column]
             @test ismissing.(b) == ismissing.(m)
@@ -460,13 +460,13 @@ end
                 costs_b = read_stage(benders, t, file)
                 @test costs_b.Costs == costs_m.Costs
                 @test names(costs_b) == names(costs_m)
-                total(c) = c[c.Costs .== "cTotal", :Total][1]
+                total(c) = c[c.Costs .== "Total cost", :Total][1]
                 @test maximum(abs.(costs_b.Total .- costs_m.Total)) <= COST_RTOL * total(costs_m)
                 # cTotal is the sum of its component rows; cInv and cFom split cFix.
-                rows = costs_b[[c ∉ ("cTotal", "cInv", "cFom") for c in costs_b.Costs], :Total]
+                rows = costs_b[[c ∉ ("Total cost", "Investment costs", "Fixed O&M costs") for c in costs_b.Costs], :Total]
                 @test sum(skipmissing(rows)) ≈ total(costs_b) rtol = 1e-9
                 tot(c, k) = c[c.Costs .== k, :Total][1]
-                @test tot(costs_b, "cInv") + tot(costs_b, "cFom") ≈ tot(costs_b, "cFix") rtol = 1e-9
+                @test tot(costs_b, "Investment costs") + tot(costs_b, "Fixed O&M costs") ≈ tot(costs_b, "Fixed costs") rtol = 1e-9
             end
 
             # Writers that write_outputs suppresses for multi-stage runs.
@@ -665,7 +665,7 @@ end
         @test all(all(<(0), objectives) for objectives in subproblem_objectives)
         for t in 1:2
             costs = CSV.read(joinpath(tmp, "benders", "results_p$t", "costs.csv"), DataFrame)
-            @test "cMarketSales" in costs.Costs
+            @test "Market sales revenue" in costs.Costs
         end
     end
 end
@@ -722,7 +722,7 @@ end
         # upper bound, which is in millions of dollars here (ParameterScale: 1).
         summary_b = CSV.read(joinpath(results_folder(benders), "costs_multi_stage.csv"), DataFrame)
         summary_d = CSV.read(joinpath(results_folder(ddp), "costs_multi_stage.csv"), DataFrame)
-        horizon_total(s) = sum(s[s.Costs .== "cTotal", "TotalCosts_p$t"][1] for t in 1:3)
+        horizon_total(s) = sum(s[s.Costs .== "Total cost", "TotalCosts_p$t"][1] for t in 1:3)
         @test horizon_total(summary_b) ≈ ub * GenX.ModelScalingFactor^2 rtol = 1e-6
         @test abs(horizon_total(summary_b) - horizon_total(summary_d)) / horizon_total(summary_d) <=
               conv_tol + ddp_tol
@@ -736,12 +736,12 @@ end
             for file in ("costs.csv", "costs_undiscounted.csv")
                 costs_d, costs_b = read_stage(ddp, t, file), read_stage(benders, t, file)
                 @test costs_b.Costs == costs_d.Costs
-                total(c) = c[c.Costs .== "cTotal", :Total][1]
+                total(c) = c[c.Costs .== "Total cost", :Total][1]
                 @test abs(total(costs_b) - total(costs_d)) / total(costs_d) <= COST_RTOL
-                rows = costs_b[[c ∉ ("cTotal", "cInv", "cFom") for c in costs_b.Costs], :Total]
+                rows = costs_b[[c ∉ ("Total cost", "Investment costs", "Fixed O&M costs") for c in costs_b.Costs], :Total]
                 @test sum(skipmissing(rows)) ≈ total(costs_b) rtol = 1e-9
                 tot(c, k) = c[c.Costs .== k, :Total][1]
-                @test tot(costs_b, "cInv") + tot(costs_b, "cFom") ≈ tot(costs_b, "cFix") rtol = 1e-9
+                @test tot(costs_b, "Investment costs") + tot(costs_b, "Fixed O&M costs") ≈ tot(costs_b, "Fixed costs") rtol = 1e-9
             end
         end
 
@@ -871,7 +871,7 @@ end
         @test all(<(0), subproblem_objectives)
         for t in 1:2
             costs = CSV.read(joinpath(tmp, "benders", "results_p$t", "costs.csv"), DataFrame)
-            @test "cMarketSales" in costs.Costs
+            @test "Market sales revenue" in costs.Costs
         end
     end
 end

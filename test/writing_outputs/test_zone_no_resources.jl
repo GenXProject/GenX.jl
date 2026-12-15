@@ -21,18 +21,18 @@ end
 
 function prepare_costs_true()
     df = DataFrame(
-        ["cTotal" 5.177363815260002e12 4.027191550200002e12 1.1501722650599993e12;
-         "cFix" 0.0 0.0 0.0;
-         "cVar" 5.849292224195126e-8 0.0 5.849292224195126e-8;
-         "cFuel" 0.0 0.0 0.0;
-         "cNSE" 5.177363815260002e12 4.027191550200002e12 1.1501722650599993e12;
-         "cStart" 0.0 0.0 0.0;
-         "cUnmetRsv" 0.0 0.0 0.0;
-         "cNetworkExp" 0.0 0.0 0.0;
-         "cUnmetPolicyPenalty" 0.0 0.0 0.0;
-         "cCO2" 0.0 0.0 0.0;
-         "cInv" 0.0 0.0 0.0;
-         "cFom" 0.0 0.0 0.0],
+        ["Total cost" 5.177363815260002e12 4.027191550200002e12 1.1501722650599993e12;
+         "Fixed costs" 0.0 0.0 0.0;
+         "Variable O&M costs" 5.849292224195126e-8 0.0 5.849292224195126e-8;
+         "Fuel costs" 0.0 0.0 0.0;
+         "Non-served energy costs" 5.177363815260002e12 4.027191550200002e12 1.1501722650599993e12;
+         "Start-up costs" 0.0 0.0 0.0;
+         "Unmet operating reserve penalty" 0.0 0.0 0.0;
+         "Network expansion costs" 0.0 0.0 0.0;
+         "Unmet policy penalty" 0.0 0.0 0.0;
+         "CO2 sequestration costs" 0.0 0.0 0.0;
+         "Investment costs" 0.0 0.0 0.0;
+         "Fixed O&M costs" 0.0 0.0 0.0],
         [:Costs, :Total, :Zone1, :Zone2])
 
     df[!, :Costs] = convert(Vector{String}, df[!, :Costs])

@@ -17,7 +17,7 @@ function test_costs_inv_fom(EP, inputs, genx_setup)
     end
     row(k) = df[findfirst(==(k), df.Costs), :]
     for c in ["Total"; filter(n -> startswith(n, "Zone"), names(df))]
-        @test row("cInv")[c] + row("cFom")[c]≈row("cFix")[c] rtol=1e-12 atol=1e-9
+        @test row("Investment costs")[c] + row("Fixed O&M costs")[c]≈row("Fixed costs")[c] rtol=1e-12 atol=1e-9
     end
     inv_totals = [:eTotalCInv, :eTotalCInvEnergy, :eTotalCInvCharge,
         :eTotalCInvDC, :eTotalCInvSolar, :eTotalCInvWind, :eTotalCInvStor,
@@ -25,10 +25,10 @@ function test_costs_inv_fom(EP, inputs, genx_setup)
         :eTotalCInvCharge_AC, :eTotalCInvDischarge_AC]
     inv = sum(value(EP[k]) for k in inv_totals if haskey(EP, k))
     scale2 = genx_setup["ParameterScale"] == 1 ? GenX.ModelScalingFactor^2 : 1.0
-    @test row("cInv").Total≈inv * scale2 rtol=1e-10
+    @test row("Investment costs").Total≈inv * scale2 rtol=1e-10
     # the cases build new co-located capacity, so the split is not trivially zero
-    @test row("cInv").Total > 0
-    @test row("cFom").Total > 0
+    @test row("Investment costs").Total > 0
+    @test row("Fixed O&M costs").Total > 0
 end
 
 function test_case(test_path, obj_true, genx_setup)

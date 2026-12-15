@@ -1,28 +1,31 @@
 @doc raw"""
 	write_planning_problem_costs(path, inputs, setup, benders_results, planning_problem, benders_bundle=nothing)
 
-Write the Benders cost breakdown to `planning_problem_costs.csv`.
+Write the Benders cost breakdown to `planning_problem_costs.csv`. Its rows are named as in
+`costs.csv` (see [`COST_ROW_NAMES`](@ref)); the internal codes are given in brackets below.
 
-First-stage (planning) costs — total fixed cost (`cFix`), network expansion cost
-(`cNetworkExp`), and unmet planning policy penalty (`cUnmetPlanningPolicyPenalty`) — are
+First-stage (planning) costs — `Fixed costs` (`cFix`), `Network expansion costs`
+(`cNetworkExp`) and `Unmet planning policy penalty` (`cUnmetPlanningPolicyPenalty`) — are
 evaluated against the best Benders planning solution stored in `benders_results.planning_sol`
 (no re-solve required, so they are valid even when the master model holds no solver values).
 Fixed costs come from [`fixed_cost_breakdown`](@ref), as in `costs.csv`, and are also split
-into investment (`cInv`) and fixed O&M (`cFom`), with `cInv + cFom = cFix`.
+into `Investment costs` (`cInv`) and `Fixed O&M costs` (`cFom`), which add up to
+`Fixed costs`.
 
 When `benders_bundle` is supplied, the operational (second-stage) costs aggregated from the
 solved subproblems are added as additional rows, mirroring the monolithic `write_costs`:
-variable O&M (`cVar`), fuel (`cFuel`), non-served energy (`cNSE`), and startup (`cStart`,
-non-fuel startup O&M plus startup fuel), and, with `Markets = 1`, market purchases
-(`cMarketPurchase`) and sales (`cMarketSales`, negative). In that case `cTotal` is the actual cost of the
-incumbent design (fixed + network + operational), which equals the Benders upper bound. When
-`benders_bundle` is `nothing` (e.g. the no-values early-return path) only the first-stage rows
-are written and `cTotal` is taken from the master objective `value(eObj)`.
+`Variable O&M costs` (`cVar`), `Fuel costs` (`cFuel`), `Non-served energy costs` (`cNSE`) and
+`Start-up costs` (`cStart`, non-fuel startup O&M plus startup fuel), and, with `Markets = 1`,
+`Market purchase costs` (`cMarketPurchase`) and `Market sales revenue` (`cMarketSales`,
+negative). In that case `Total cost` (`cTotal`) is the actual cost of the incumbent design
+(fixed + network + operational), which equals the Benders upper bound. When `benders_bundle`
+is `nothing` (e.g. the no-values early-return path) only the first-stage rows are written and
+`Total cost` is taken from the master objective `value(eObj)`.
 
 Per-zone columns (`Zone1 … ZoneZ`) are appended when multiple zones exist. Fixed costs are
 always broken out by zone; with a bundle the operational costs are too (matching the monolithic
-per-zone layout). System-wide rows without a per-resource attribution — `cNetworkExp` and
-`cUnmetPlanningPolicyPenalty` — are written as empty cells in each zone column.
+per-zone layout). System-wide rows without a per-resource attribution — network expansion and
+the unmet planning policy penalty — are written as empty cells in each zone column.
 """
 function write_planning_problem_costs(path::AbstractString, inputs::Dict, setup::Dict, benders_results::NamedTuple, planning_problem::Model, benders_bundle=nothing)
     gen = inputs["RESOURCES"]
@@ -69,7 +72,7 @@ function write_planning_problem_costs(path::AbstractString, inputs::Dict, setup:
         cost_list = ["cTotal", "cFix", "cNetworkExp", "cUnmetPlanningPolicyPenalty", "cInv", "cFom"]
         cTotal = value(val_fn, EP[:eObj])
         total_cost = [cTotal, cFix, cNetworkExp, cUnmetPolicy, cInv, cFom] .* scale2
-        dfCost = DataFrame(Costs = cost_list, Total = total_cost)
+        dfCost = DataFrame(Costs = cost_row_name.(cost_list), Total = total_cost)
         for z in 1:Z
             # `missing` writes an empty cell, keeping the column numeric when
             # read back; a string placeholder makes the whole column text.
@@ -122,7 +125,7 @@ function write_planning_problem_costs(path::AbstractString, inputs::Dict, setup:
         append!(cost_list, ["cMarketPurchase", "cMarketSales"])
         append!(total_cost, [cMarketPurchase, cMarketSales] .* scale2)
     end
-    dfCost = DataFrame(Costs = cost_list, Total = total_cost)
+    dfCost = DataFrame(Costs = cost_row_name.(cost_list), Total = total_cost)
 
     for z in 1:Z
         col = Union{Missing, Float64}[
