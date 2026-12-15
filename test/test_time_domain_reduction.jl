@@ -64,39 +64,64 @@ for file in filter(endswith(".csv"), readdir(TDR_Results_true))
 end
 
 Test.@testset "Demand multiplier edge cases" begin
-    input_data = DataFrames.DataFrame(Demand_MW_z1 = zeros(2))
-    cluster_output = DataFrames.DataFrame(Symbol(1) => zeros(2))
-    weights = [2.0]
-    timesteps = 2
-    demand_mults = GenX.get_demand_multipliers(cluster_output,
+    # Two zones, two 2-hour periods; period 1 represents all 4 hours (weight 4).
+    # Zone 2 only has demand in period 2, so the representative period holds none
+    # of it: the multiplier must be 0 with a warning, not Inf (which made the
+    # reduced demand NaN, see #863).
+    input_data = DataFrames.DataFrame(Demand_MW_z1 = [1.0, 2.0, 3.0, 4.0],
+        Demand_MW_z2 = [0.0, 0.0, 0.0, 5.0])
+    cluster_output = DataFrames.DataFrame(Symbol(1) => [1.0, 2.0, 0.0, 0.0])
+    demand_mults = Test.@test_logs (:warn, r"Demand_MW_z2") GenX.get_demand_multipliers(
+        cluster_output,
         input_data,
         [1],
-        weights,
-        [:Demand_MW_z1],
-        timesteps,
-        [:Demand_MW_z1, :GrpWeight],
+        [4.0],
+        [:Demand_MW_z1, :Demand_MW_z2],
+        2,
+        [:Demand_MW_z1, :Demand_MW_z2, :GrpWeight],
         1,
-        1)
-    Test.@test demand_mults[:Demand_MW_z1] == 1.0
+        2)
+    # Zone 1: original total 10, weighted representative total (4/2) * 3 = 6.
+    Test.@test demand_mults[:Demand_MW_z1] ≈ 10 / 6
+    Test.@test demand_mults[:Demand_MW_z2] == 0.0
+    Test.@test all(isfinite, values(demand_mults))
+end
 
-    input_data = DataFrames.DataFrame(Demand_MW_z1 = [1.0, 2.0])
-    cluster_output = DataFrames.DataFrame(Symbol(1) => [0.5, 0.5])
-    weights = [2.0]
-    timesteps = 2
-    demand_mults = GenX.get_demand_multipliers(cluster_output,
-        input_data,
-        [1],
-        weights,
-        [:Demand_MW_z1],
-        timesteps,
-        [:Demand_MW_z1, :GrpWeight],
-        1,
-        1)
-    # Mirror the demand multiplier formula to validate expected scaling.
-    expected_multiplier = sum(input_data.Demand_MW_z1) /
-                          ((weights[1] / timesteps) *
-                           sum(cluster_output[!, Symbol(1)]))
-    Test.@test demand_mults[:Demand_MW_z1] == expected_multiplier
+Test.@testset "Zone with zero demand in every hour" begin
+    # An all-zero demand column is constant, so it is removed before clustering.
+    # Without extreme periods, the demand multipliers used to look it up anyway
+    # and failed with "column name Demand_MW_z3 not found".
+    case = mktempdir()
+    cp(joinpath(@__DIR__, "..", "example_systems", "1_three_zones"), case; force = true)
+    demand_file = joinpath(case, "system", "Demand_data.csv")
+    demand = CSV.read(demand_file, DataFrames.DataFrame)
+    demand.Demand_MW_z3 .= 0
+    CSV.write(demand_file, demand)
+    tdr_file = joinpath(case, "settings", "time_domain_reduction_settings.yml")
+    tdr = read(tdr_file, String)
+    for (old, new) in ("UseExtremePeriods: 1" => "UseExtremePeriods: 0",
+        "IterativelyAddPeriods: 1" => "IterativelyAddPeriods: 0",
+        "MinPeriods: 8" => "MinPeriods: 4")
+        Test.@test occursin(old, tdr)
+        tdr = replace(tdr, old => new)
+    end
+    write(tdr_file, tdr)
+
+    tdr_settings = GenX.default_settings()
+    merge!(tdr_settings,
+        Dict("TimeDomainReduction" => 1, "TimeDomainReductionFolder" => "TDR_results"))
+    redirect_stdout(devnull) do
+        with_logger(ConsoleLogger(stderr, Logging.Error)) do
+            GenX.cluster_inputs(case, joinpath(case, "settings"), tdr_settings,
+                random = false)
+        end
+    end
+    reduced = CSV.read(joinpath(case, "TDR_results", "Demand_data.csv"),
+        DataFrames.DataFrame)
+    Test.@test all(iszero, reduced.Demand_MW_z3)
+    for z in 1:3
+        Test.@test all(isfinite, reduced[!, "Demand_MW_z$z"])
+    end
 end
 
 end # module TestTDR
