@@ -7,6 +7,8 @@ First-stage (planning) costs — total fixed cost (`cFix`), network expansion co
 (`cNetworkExp`), and unmet planning policy penalty (`cUnmetPlanningPolicyPenalty`) — are
 evaluated against the best Benders planning solution stored in `benders_results.planning_sol`
 (no re-solve required, so they are valid even when the master model holds no solver values).
+Fixed costs come from [`fixed_cost_breakdown`](@ref), as in `costs.csv`, and are also split
+into investment (`cInv`) and fixed O&M (`cFom`), with `cInv + cFom = cFix`.
 
 When `benders_bundle` is supplied, the operational (second-stage) costs aggregated from the
 solved subproblems are added as additional rows, mirroring the monolithic `write_costs`:
@@ -37,9 +39,12 @@ function write_planning_problem_costs(path::AbstractString, inputs::Dict, setup:
     scale2 = setup["ParameterScale"] == 1 ? ModelScalingFactor^2 : 1.0
 
     # ---- First-stage (planning) costs, evaluated at the incumbent planning solution ----
-    cFix = value(val_fn, EP[:eTotalCFix]) +
-           (!isempty(inputs["STOR_ALL"]) && haskey(EP.obj_dict, :eTotalCFixEnergy) ? value(val_fn, EP[:eTotalCFixEnergy]) : 0.0) +
-           (!isempty(inputs["STOR_ASYMMETRIC"]) && haskey(EP.obj_dict, :eTotalCFixCharge) ? value(val_fn, EP[:eTotalCFixCharge]) : 0.0)
+    # Fixed costs per resource, the same attribution costs.csv uses: every resource's eCFix,
+    # storage energy and charge capacity, each co-located VRE+storage component and Allam.
+    fixed = fixed_cost_breakdown(EP, inputs, setup; val = x -> value(val_fn, x))
+    cFix = sum(fixed.fix; init = 0.0)
+    cFom = sum(fixed.fix_fom; init = 0.0)
+    cInv = cFix - cFom
 
     cNetworkExp = (setup["NetworkExpansion"] == 1 && Z > 1 && haskey(EP.obj_dict, :eTotalCNetworkExp)) ?
                   value(val_fn, EP[:eTotalCNetworkExp]) : 0.0
@@ -53,34 +58,23 @@ function write_planning_problem_costs(path::AbstractString, inputs::Dict, setup:
     end
 
     # Per-zone fixed cost from the incumbent planning solution (raw model units).
-    cfix_zone = zeros(Z)
-    for z in 1:Z
-        Y_ZONE = resources_in_zone_by_rid(gen, z)
-        STOR_ALL_ZONE = intersect(inputs["STOR_ALL"], Y_ZONE)
-        STOR_ASYMMETRIC_ZONE = intersect(inputs["STOR_ASYMMETRIC"], Y_ZONE)
-
-        c = sum(value.(val_fn, EP[:eCFix][y]) for y in Y_ZONE; init = 0.0)
-        if !isempty(STOR_ALL_ZONE) && haskey(EP.obj_dict, :eCFixEnergy)
-            c += sum(value.(val_fn, EP[:eCFixEnergy][y]) for y in STOR_ALL_ZONE; init = 0.0)
-        end
-        if !isempty(STOR_ASYMMETRIC_ZONE) && haskey(EP.obj_dict, :eCFixCharge)
-            c += sum(value.(val_fn, EP[:eCFixCharge][y]) for y in STOR_ASYMMETRIC_ZONE; init = 0.0)
-        end
-        cfix_zone[z] = c
-    end
+    zone_sum(v, z) = sum(v[resources_in_zone_by_rid(gen, z)]; init = 0.0)
+    cfix_zone = [zone_sum(fixed.fix, z) for z in 1:Z]
+    cfom_zone = [zone_sum(fixed.fix_fom, z) for z in 1:Z]
+    cinv_zone = cfix_zone .- cfom_zone
 
     if benders_bundle === nothing
         # No operational bundle available (e.g. master has no solver values): first-stage costs
         # only. cTotal comes from the master objective, which folds operational cost into vTHETA.
-        cost_list = ["cTotal", "cFix", "cNetworkExp", "cUnmetPlanningPolicyPenalty"]
+        cost_list = ["cTotal", "cFix", "cNetworkExp", "cUnmetPlanningPolicyPenalty", "cInv", "cFom"]
         cTotal = value(val_fn, EP[:eObj])
-        total_cost = [cTotal, cFix, cNetworkExp, cUnmetPolicy] .* scale2
+        total_cost = [cTotal, cFix, cNetworkExp, cUnmetPolicy, cInv, cFom] .* scale2
         dfCost = DataFrame(Costs = cost_list, Total = total_cost)
         for z in 1:Z
             # `missing` writes an empty cell, keeping the column numeric when
             # read back; a string placeholder makes the whole column text.
             dfCost[!, Symbol("Zone$z")] = [missing, cfix_zone[z] * scale2,
-                missing, missing]
+                missing, missing, cinv_zone[z] * scale2, cfom_zone[z] * scale2]
         end
         write_table(path, "planning_problem_costs", dfCost)
         return nothing
@@ -118,8 +112,11 @@ function write_planning_problem_costs(path::AbstractString, inputs::Dict, setup:
     cTotal = cFix + cVar + cFuel + cNSE + cStart + cNetworkExp + cUnmetPolicy +
              cMarketPurchase + cMarketSales
 
-    cost_list = ["cTotal", "cFix", "cVar", "cFuel", "cNSE", "cStart", "cNetworkExp", "cUnmetPlanningPolicyPenalty"]
-    total_cost = [cTotal, cFix, cVar, cFuel, cNSE, cStart, cNetworkExp, cUnmetPolicy] .* scale2
+    # cInv and cFom split cFix, so they are not part of cTotal.
+    cost_list = ["cTotal", "cFix", "cVar", "cFuel", "cNSE", "cStart", "cNetworkExp",
+        "cUnmetPlanningPolicyPenalty", "cInv", "cFom"]
+    total_cost = [cTotal, cFix, cVar, cFuel, cNSE, cStart, cNetworkExp, cUnmetPolicy,
+        cInv, cFom] .* scale2
     has_markets = setup["Markets"] == 1
     if has_markets
         append!(cost_list, ["cMarketPurchase", "cMarketSales"])
@@ -137,6 +134,8 @@ function write_planning_problem_costs(path::AbstractString, inputs::Dict, setup:
             cstart_zone[z] * scale2,
             missing,
             missing,
+            cinv_zone[z] * scale2,
+            cfom_zone[z] * scale2,
         ]
         has_markets && append!(col, [cmkt_buy_zone[z] * scale2, cmkt_sell_zone[z] * scale2])
         dfCost[!, Symbol("Zone$z")] = col
