@@ -264,7 +264,7 @@ function test_min_power_deprecation(gen, dfGen)
     @test GenX.min_power(test_hydro) == 5.0
     # 7. default is zero
     @test GenX.min_flow(GenX.Hydro(Dict(:resource => "test_hydro"))) == 0.0
-    # 8. resources that are not Hydro, Electrolyzer, or Thermal should throw a method error
+    # 8. min_flow is only defined for Hydro, so other resources should throw a method error
     vre_res = GenX.vre(gen)
     @test_throws MethodError GenX.min_flow(gen[vre_res[1]])
 end

@@ -168,7 +168,6 @@ function hydro_res!(EP::Model, inputs::Dict, setup::Dict)
             # Minimum streamflow running requirements (power generation and spills must be >= min value) in all hours
             cHydroMinFlow[y in HYDRO_RES, t in 1:T],
             EP[:vP][y, t] + EP[:vSPILL][y, t] >= min_flow_values[y] * EP[:eTotalCap][y]
-            # DEV NOTE: When creating new hydro inputs, should rename Min_Power with Min_flow or similar for clarity since this includes spilled water as well
 
             # Maximum discharging rate must be less than power rating OR available stored energy at start of hour, whichever is less
             # DEV NOTE: We do not currently account for hydro power plant outages - leave it for later to figure out if we should.
