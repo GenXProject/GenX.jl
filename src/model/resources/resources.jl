@@ -863,7 +863,9 @@ function min_flow(r::Hydro)
         return r.min_flow
     # if only min_power is defined, use it and warn the user
     elseif haskey(r, :min_power)
-        @warn "Column `min_power` is deprecated, column `min_flow` will replace it soon, please update your input data."
+        # maxlog = 1: the same message would otherwise repeat for every hydro
+        # resource, and again on every call.
+        @warn "Column `Min_Power` in `Hydro.csv` is deprecated, use `Min_Flow` instead. Please update your input data." maxlog=1
         return r.min_power
     else
         return default_zero

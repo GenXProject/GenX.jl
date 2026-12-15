@@ -83,9 +83,9 @@ function hydro_res!(EP::Model, inputs::Dict, setup::Dict)
     reserves_term = @expression(EP, [y in HYDRO_RES, t in 1:T], 0)
     regulation_term = @expression(EP, [y in HYDRO_RES, t in 1:T], 0)
 
-    # precompute min flow values for all hydro resources for efficiency
-    # Note: this will print the deprecation warning only once for each resource
-    min_flow_values = map(y -> min_flow(gen[y]), HYDRO_RES)
+    # Look up each resource's minimum flow once, keyed by resource id, rather
+    # than once per (resource, hour) inside the constraint below.
+    min_flow_values = Dict(y => min_flow(gen[y]) for y in HYDRO_RES)
 
     if setup["OperationalReserves"] > 0
         HYDRO_RES_REG = intersect(HYDRO_RES, inputs["REG"]) # Set of reservoir hydro resources with regulation reserves
