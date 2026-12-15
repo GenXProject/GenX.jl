@@ -3,6 +3,7 @@ module TestLoadNetworkData
 using Test
 using GenX
 using DataFrames
+using CSV
 
 # Line_Max_Reinforcement_MW is the deprecated name of Line_Max_Stage_Reinforcement_MW.
 const NETWORK_CSV = joinpath(@__DIR__, "three_zones", "system", "Network.csv")
@@ -25,9 +26,9 @@ function network_dir(edit_header)
     return dir
 end
 
-load_network(dir) = redirect_stdout(devnull) do
+load_network(dir; setup = SETUP) = redirect_stdout(devnull) do
     inputs = Dict()
-    GenX.load_network_data!(SETUP, dir, inputs)
+    GenX.load_network_data!(setup, dir, inputs)
     inputs
 end
 
@@ -77,6 +78,63 @@ end
         inputs
     end
     @test !haskey(no_expansion, "pMax_Line_Reinforcement")
+end
+
+# A discrete-build network (four corridors flagged Discrete_Build = 1) without either name for
+# the reinforcement column.
+function discrete_network_dir_without_reinforcement()
+    df = CSV.read(joinpath(@__DIR__, "DCOPF_expansion", "system", "Network.csv"), DataFrame)
+    @test any(skipmissing(df.Discrete_Build) .== 1)
+    select!(df, Not(NEW_COL))
+    dir = mktempdir()
+    CSV.write(joinpath(dir, "Network.csv"), df)
+    return dir, df
+end
+
+@testset "Discrete_Build is ignored when NetworkExpansion = 0" begin
+    dir, df = discrete_network_dir_without_reinforcement()
+    setup = merge(SETUP, Dict("NetworkExpansion" => 0, "DiscreteInvestments" => 1))
+    inputs = redirect_stdout(devnull) do
+        inputs = Dict()
+        GenX.load_network_data!(setup, dir, inputs)
+        inputs
+    end
+    # Each corridor stays one fixed row with its existing capacity.
+    @test inputs["L"] == nrow(df)
+    @test inputs["pTrans_Max"] == Float64.(df.Line_Max_Flow_MW)
+    @test !haskey(inputs, "LINE_MAP_ORIGINAL")
+end
+
+@testset "Discrete transmission builds are rejected in multi-stage runs" begin
+    discrete_dir = joinpath(@__DIR__, "DCOPF_expansion", "system")
+    setup = merge(SETUP, Dict("DiscreteInvestments" => 1, "MultiStage" => 1))
+    err = try
+        load_network(discrete_dir; setup = setup)
+        nothing
+    catch e
+        e
+    end
+    @test err isa ErrorException
+    @test occursin("multi-stage", err.msg) && occursin("Discrete_Build", err.msg)
+end
+
+@testset "Operational reserves errors name the file that was loaded" begin
+    dir = mktempdir()
+    src = joinpath(@__DIR__, "three_zones", "system", "Operational_reserves.csv")
+    lines = readlines(src)
+    lines[1] = replace(lines[1], "Reg_Req_Percent_Demand" => "Unrelated_Column")
+    write(joinpath(dir, "Reserves.csv"), join(lines, '\n') * '\n')
+    setup = Dict{Any, Any}("ParameterScale" => 0)
+    err = try
+        redirect_stdout(devnull) do
+            GenX.load_operational_reserves!(setup, dir, Dict("RESOURCES" => nothing))
+        end
+        nothing
+    catch e
+        e
+    end
+    @test err isa ErrorException
+    @test occursin("Reserves.csv", err.msg) && !occursin("Operational_reserves.csv", err.msg)
 end
 
 @testset "rename_deprecated_column!" begin

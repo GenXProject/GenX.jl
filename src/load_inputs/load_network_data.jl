@@ -18,7 +18,23 @@ function load_network_data!(setup::Dict, path::AbstractString, inputs_nw::Dict)
     # discrete new line becomes its own row (with its own flow variable downstream). Everything
     # below derives per-line inputs positionally from network_var, so this expansion propagates
     # to the whole model with no further changes required here.
-    if setup["DiscreteInvestments"] == 1 && "Discrete_Build" in names(network_var) && any(skipmissing(network_var.Discrete_Build) .== 1)
+    # With NetworkExpansion = 0 nothing can be built, so Discrete_Build is ignored and each
+    # corridor stays one fixed row. Splitting it would add 0 MW rows that nothing marks as
+    # buildable; under DC-OPF those pin the corridor's angle difference to zero.
+    has_discrete_lines = setup["DiscreteInvestments"] == 1 &&
+                         "Discrete_Build" in names(network_var) &&
+                         any(skipmissing(network_var.Discrete_Build) .== 1)
+    if setup["NetworkExpansion"] == 1 && has_discrete_lines
+        # Multi-stage runs do not yet support discrete transmission builds: the total-capacity cap
+        # (Line_Max_Flow_Possible_MW) would apply to each split row rather than to the corridor,
+        # and the multi-stage EXPANSION_LINES would give discrete candidates a continuous build
+        # variable as well.
+        if setup["MultiStage"] == 1
+            error("Network.csv has lines with Discrete_Build = 1, but discrete transmission " *
+                  "builds are not yet supported in multi-stage runs (MultiStage = 1). Set " *
+                  "Discrete_Build = 0 on those lines to expand them continuously, or set " *
+                  "DiscreteInvestments = 0.")
+        end
         # LINE_MAP_ORIGINAL maps each expanded line index => the original CSV line index, so that
         # per-line results (e.g. flows) can be summed back to the user-provided corridors.
         # DISCRETE_BUILD_LINE_GROUPS lists the discrete new-line indices for each corridor with more

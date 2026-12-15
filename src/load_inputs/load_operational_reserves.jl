@@ -7,6 +7,10 @@ function load_operational_reserves!(setup::Dict, path::AbstractString, inputs::D
     filename = "Operational_reserves.csv"
     deprecated_synonym = "Reserves.csv"
     res_in = load_dataframe(path, [filename, deprecated_synonym])
+    # Name the file that was actually loaded in any column messages below.
+    if !isfile(joinpath(path, filename))
+        filename = look_for_file_with_alternate_case(path, deprecated_synonym)
+    end
 
     gen = inputs["RESOURCES"]
 

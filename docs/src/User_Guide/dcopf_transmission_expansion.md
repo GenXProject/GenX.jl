@@ -79,6 +79,10 @@ capacity across stages.
 ### Discrete New Lines (`Discrete_Build = 1`)
 
 Set `DiscreteInvestments: 1` in `genx_settings.yml` and mark a corridor with `Discrete_Build = 1`.
+Discrete lines are built only when `NetworkExpansion: 1`; with expansion off, `Discrete_Build` is
+ignored and each corridor stays one fixed line with its existing capacity. Discrete transmission
+builds are not yet supported in multi-stage runs: with `MultiStage: 1`, any `Discrete_Build = 1` line
+stops the run with an error.
 GenX then represents expansion on that corridor as one or more **fixed-size new lines**, each with a
 binary build decision $x_l \in \{0,1\}$ (`vNEW_TRANS_LINES`) and each contributing
 `New_Line_Cap_Size_MW` of capacity when built:

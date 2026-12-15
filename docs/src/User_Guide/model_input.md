@@ -79,7 +79,7 @@ This input file contains input parameters related to: 1) definition of model zon
 |Line\_Reactance\_Ohms | Line reactance $X$ in Ohms.|
 |Angle\_Limit\_Rad | Maximum voltage phase-angle difference across the line, in radians.|
 |**DiscreteInvestments = 1**||
-|Discrete\_Build | {0,1} Whether this corridor hosts discrete, fixed-size new lines (each with a binary build decision) instead of continuous reinforcement. Strongly recommended for greenfield corridors under DC-OPF — see [DC-OPF and Transmission Expansion](@ref).|
+|Discrete\_Build | {0,1} Whether this corridor hosts discrete, fixed-size new lines (each with a binary build decision) instead of continuous reinforcement. Strongly recommended for greenfield corridors under DC-OPF — see [DC-OPF and Transmission Expansion](@ref). Used only when `NetworkExpansion = 1`; with expansion off, each corridor stays one fixed line. Not yet supported in multi-stage runs: a `MultiStage = 1` run with any `Discrete_Build = 1` line stops with an error.|
 |New\_Line\_Cap\_Size\_MW | MW capacity of each discrete new line on the corridor. Required when `DiscreteInvestments = 1`.|
 |BigM | Big-M used to relax the flow–angle coupling on an unbuilt candidate line. Only used when `DC_OPF = 1` and `Bilinear_DC_OPF = 0`. Defaults to `10 × New_Line_Cap_Size_MW` if the column is absent.|
 |**Trans\_Loss\_Segments = 1**||
