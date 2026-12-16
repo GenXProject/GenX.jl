@@ -44,7 +44,9 @@ Both parts are recovered to *annual* terms first, undoing the scaling
 `configure_multi_stage_inputs` applied, and then re-scaled:
 
   * `fix`        the model's own value, used as-is for single-stage runs
-  * `fix_fom`    annual fixed O&M (the model's own value in a single-stage run)
+  * `fix_fom`    fixed O&M for one year: the model's `fom_expr` divided by
+                `OPEXMULT` in a multi-stage run, or the model's value
+                unchanged in a single-stage run
   * `fix_inv_A`  investment over the annuities falling inside the horizon
   * `fix_inv_P`  investment as an undiscounted cash flow
 
@@ -280,7 +282,7 @@ function fixed_cost_breakdown(EP::Model, inputs::Dict, setup::Dict; val::Functio
     haskey(EP.obj_dict, :vslack_term) && (policy_penalty += val(EP[:vslack_term]))
 
     return (fix = fix, grid = grid, netexp = netexp, policy_penalty = policy_penalty,
-        # Fixed O&M part of `fix`, in annual terms; filled for every run.
+        # Fixed O&M part of `fix` for one year (divided by OPEXMULT in multi-stage); filled for every run.
         fix_fom = acc.fix_fom,
         # Multi-stage views; zero-filled and unused for single-stage runs.
         fix_inv_A = acc.fix_inv_A,
