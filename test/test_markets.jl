@@ -109,6 +109,13 @@ end
         isell = findfirst((comp .== "Market_Sell") .& (zone .== "1"))
         @test hourly[:, ibuy]≈buy[1, :] .* scale rtol=1e-6
         @test hourly[:, isell]≈-sell[1, :] .* scale rtol=1e-6
+
+        # power_balance.csv: the transmission row reports net imports into the zone
+        @test !any(comp .== "Transmission_NetExport")
+        inetimp = findfirst((comp .== "Transmission_NetImport") .& (zone .== "1"))
+        @test inetimp !== nothing
+        net_export = value.(EP[:eNet_Export_Flows][1, :])
+        @test hourly[:, inetimp]≈-net_export .* scale rtol=1e-6
     end
 end
 
