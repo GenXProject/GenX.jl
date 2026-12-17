@@ -1,0 +1,11 @@
+Resource,Zone,ID,Lower_bound,Upper_bound,Parameter,Group,p_steps,total_num_trajectory,num_trajectory,len_design_mat,policy,mean,variance
+MA_natural_gas_combined_cycle,1,1,-5,5,Inv_Cost_per_MWyr,ng,10,4,4,12,reference,3.7139521155352044,17.850168660838985
+CT_natural_gas_combined_cycle,2,2,-5,5,Inv_Cost_per_MWyr,ng,10,,,,,3.7139521155352044,17.850168660838985
+ME_natural_gas_combined_cycle,3,3,-5,5,Inv_Cost_per_MWyr,ng,10,,,,,3.7139521155352044,17.850168660838985
+MA_solar_pv,1,4,-10,10,Inv_Cost_per_MWyr,solar,20,,,,,-1.6881984499497507e-13,3.42001680769529e-25
+CT_onshore_wind,2,5,-7,7,Inv_Cost_per_MWyr,wind,14,,,,,6.516441315612849e-13,6.920060468416071e-25
+CT_solar_pv,2,6,-10,10,Inv_Cost_per_MWyr,solar,20,,,,,-1.6881984499497507e-13,3.42001680769529e-25
+ME_onshore_wind,3,7,-7,7,Inv_Cost_per_MWyr,wind,14,,,,,6.516441315612849e-13,6.920060468416071e-25
+MA_battery,1,8,-20,20,Inv_Cost_per_MWyr,battery,40,,,,,0.23396688668703938,2.915792086216231e-5
+CT_battery,2,9,-20,20,Inv_Cost_per_MWyr,battery,40,,,,,0.23396688668703938,2.915792086216231e-5
+ME_battery,3,10,-20,20,Inv_Cost_per_MWyr,battery,40,,,,,0.23396688668703938,2.915792086216231e-5

@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New `OutputSink` setting to write all outputs as tables in one DuckDB
 database (`duckdb`). Parquet and DuckDB output use DuckDB.jl, now a GenX
 dependency.
+- Method of Morris test, `test/test_methodofmorris.jl`, checking the sensitivity
+results for a three-zone case against a stored reference.
 
 - Benders decomposition for myopic multi-stage runs: `Benders: 1` now works with `MultiStage: 1` and `Myopic: 1`, solving each stage as a single-stage Benders problem that starts from the capacities the previous stage reported. Results go to `results_benders`, with the same `costs.csv`, `costs_undiscounted.csv` and multi-stage summary files as a monolithic run. Previously that combination stopped with an error while the model was being built. The staged DC-OPF passes now raise an error in multi-stage runs. See the User Guide section on Benders with multi-stage planning. Example 6 gains a `Run_benders.jl`, which runs without its CO2 cap.
 - Benders decomposition for perfect-foresight multi-stage runs: with `MultiStage: 1`, `Myopic: 0` and `Benders: 1`, one Benders run solves all stages together, in place of dual dynamic programming. The planning problem holds every stage's investment decisions, tied together by the same links dual dynamic programming enforces between stages, and there is one subproblem per representative period of every stage, its costs discounted to present value. With markets, each subproblem's lower bound for market sales is discounted the same way. Results are written per stage to `results_benders`, as for myopic runs.
@@ -56,6 +58,10 @@ dependency.
 - All time-series outputs are now written through one function,
 `write_timeseries`, from a `TimeSeriesOutput`, and other output tables through
 `write_table`. Default CSV output is unchanged.
+- GenX now allows CSV.jl 1 as well as 0.10.
+- Removed the unused dependencies DataStructures, NearestNeighbors and
+RecursiveArrayTools. NearestNeighbors is still installed through Clustering, and
+is no longer capped by GenX's compat bounds.
 
 ### Fixed
 - The full-year reconstruction of time-series outputs (`OutputFullTimeSeries: 1`) now labels every hour once when `WeightTotal` is not a whole number of representative periods. The hours after the last whole period depended on how many header rows a file had: outputs with an `AnnualSum` row (such as `power.csv`) skipped the first of them, and outputs with one header row (such as `prices.csv`) repeated the last hour of the last whole period. Those files now repeat the last hours of the year, as files with two header rows already did.
@@ -85,6 +91,9 @@ dependency.
 - `costs.csv` now accounts for every term that reaches the objective function, so `cTotal` equals the sum of its component rows. Capacity-reserve-margin virtual charge and discharge costs join `cVar`; the hourly matching slack, the multi-stage retrofit lifetime slack, and the two long-duration storage slack penalties (`eObjSlack`, `eObjSlackVreStor`) join `cUnmetPolicyPenalty`. Start-up fuel is now summed over all resources, matching `eTotalCFuelStart`.
 - Corrected the resource set used for co-located VRE+storage AC discharge variable O&M in `eTotalCVarStor` (`vre_stor.jl`). The term summed `eCVar_Discharge_AC` over `AC_CHARGE` instead of `AC_DISCHARGE`, so resources with `STOR_AC_DISCHARGE` set but not `STOR_AC_CHARGE` (or vice versa) were charged the wrong AC discharge O&M in the objective function. No example system exercises this path, as all co-located cases set both flags to 0.
 - `costs.csv` now includes the electrolyzer component's fixed cost (`eTotalCFixElec`) in the system-wide `cFix` total. Previously this term was counted in the per-zone columns but omitted from the `Total` column, so the zone columns did not sum to the total for co-located VRE+storage resources with an electrolyzer component.
+- The Method of Morris failed on Windows with a `SystemError`: it silenced each solve
+by opening `/dev/null`, which only exists on Linux and macOS. It now uses
+Julia's `devnull`.
 
 ### Deprecated
 - The `Min_Power` column of `Hydro.csv` and `min_power(r::Hydro)` are deprecated in favour of `Min_Flow` and `min_flow(r::Hydro)`, since the value is a minimum outflow (generation plus spillage). `Min_Power` is still read when `Min_Flow` is absent (#864).
