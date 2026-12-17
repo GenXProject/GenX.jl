@@ -1,4 +1,36 @@
 """
+Names of the rows of the cost files (`costs.csv`, `costs_undiscounted.csv`, the
+multi-stage summaries and `planning_problem_costs.csv`), keyed by the short code
+the writers use internally. The files show the names, not the codes.
+"""
+const COST_ROW_NAMES = Dict(
+    "cTotal" => "Total cost",
+    "cFix" => "Fixed costs",
+    "cInv" => "Investment costs",
+    "cFom" => "Fixed O&M costs",
+    "cVar" => "Variable O&M costs",
+    "cFuel" => "Fuel costs",
+    "cNSE" => "Non-served energy costs",
+    "cStart" => "Start-up costs",
+    "cUnmetRsv" => "Unmet operating reserve penalty",
+    "cNetworkExp" => "Network expansion costs",
+    "cUnmetPolicyPenalty" => "Unmet policy penalty",
+    "cUnmetPlanningPolicyPenalty" => "Unmet planning policy penalty",
+    "cCO2" => "CO2 sequestration costs",
+    "cGridConnection" => "Grid connection costs (memo)",
+    "cHydrogenRevenue" => "Hydrogen revenue",
+    "cMarketPurchase" => "Market purchase costs",
+    "cMarketSales" => "Market sales revenue")
+
+"""
+    cost_row_name(code::AbstractString)
+
+The name of the cost row with internal code `code` (e.g. `"cFix"` → `"Fixed costs"`),
+as written in the cost files. See [`COST_ROW_NAMES`](@ref).
+"""
+cost_row_name(code::AbstractString) = COST_ROW_NAMES[code]
+
+"""
     _investment_views(scaled, A, P, myopic) -> (discounted, undiscounted)
 
 Turn one investment cost as the model holds it into the two reported views.
@@ -501,7 +533,9 @@ end
     assemble_costs(bd::NamedTuple, inputs::Dict, setup::Dict; basis::Symbol = :model)
 
 Turn a [`cost_breakdown`](@ref) into the `costs.csv` table: a `Costs` column of
-row names, a `Total` column, and one column per zone.
+row names, a `Total` column, and one column per zone. Rows are referred to below
+by their internal codes (`cTotal`, `cFix`, …); the file holds their names, from
+[`COST_ROW_NAMES`](@ref).
 
 `basis` selects how stage costs are expressed, and only applies to multi-stage
 runs:
@@ -603,7 +637,7 @@ function assemble_costs(bd::NamedTuple, inputs::Dict, setup::Dict;
     !isempty(ELECTROLYZER_ALL) && push!(total, sum(h2_v))
     bd.has_markets && append!(total, [sum(mkt_buy_v), sum(mkt_sell_v)])
 
-    dfCost = DataFrame(Costs = cost_list, Total = total)
+    dfCost = DataFrame(Costs = cost_row_name.(cost_list), Total = total)
 
     for z in 1:Z
         ids = resources_in_zone_by_rid(gen, z)

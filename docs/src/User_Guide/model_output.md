@@ -81,34 +81,39 @@ Reports optimal objective function value and contribution of each term by zone.
 
 ###### Table 16: Structure of the costs.csv file
 ---
-|**Output** |**Description** |**Units** |
-| :------------ | :-----------|:-----------|
-| cTotal |Total objective function value |USD |
-| cFix |Total annualized investment and fixed operating & maintainenance (FOM) costs associated with all resources |USD |
-| cInv |Investment part of `cFix`: total annualized investment costs associated with all resources (network expansion is reported separately, in `cNetworkExp`) |USD |
-| cFom |Fixed O&M part of `cFix`: total annual fixed operating & maintenance costs associated with all resources. `cInv + cFom = cFix`, so these two rows are not added again into `cTotal` |USD |
-| cVar |Total annual variable cost associated with all resources; includes fuel costs for thermal plants |USD |
-| cNSE |Total annual cost of non-served energy |USD |
-| cStart |Total annual cost of start-up of thermal power plants| USD |
-| cUnmetRsv |Total annual cost of not meeting time-dependent operating reserve (spinning) requirements |USD |
-| cNetworkExp |Total cost of network expansion |USD |
-| cEmissionsRevenue |Total and zonal emissions revenue |USD |
-| cEmissionsCost |Total an zonal emissions cost |USD |
-| cMarketPurchase |Total annual cost of electricity bought from the external market (`Markets: 1`) |USD |
-| cMarketSales |Total annual revenue from electricity sold to the external market, as a negative cost (`Markets: 1`) |USD |
+Each row of the `Costs` column names one cost term. Before GenX 0.5 the rows were
+identified by short codes, listed here to help update scripts that read the file.
+
+|**Row** |**Former code** |**Description** |**Units** |
+| :------------ | :------------ | :-----------|:-----------|
+| Total cost |cTotal |Total objective function value: the sum of the cost rows below, except the four noted as breakdowns or memos |USD |
+| Fixed costs |cFix |Total annualized investment and fixed operating & maintenance (O&M) costs of all resources |USD |
+| Variable O&M costs |cVar |Total annual variable O&M costs of all resources, excluding fuel |USD |
+| Fuel costs |cFuel |Total annual fuel costs, excluding start-up fuel |USD |
+| Non-served energy costs |cNSE |Total annual cost of non-served energy |USD |
+| Start-up costs |cStart |Total annual start-up costs of committed plants, including start-up fuel |USD |
+| Unmet operating reserve penalty |cUnmetRsv |Total annual penalty for not meeting operating reserve requirements |USD |
+| Network expansion costs |cNetworkExp |Total annualized cost of transmission network expansion |USD |
+| Unmet policy penalty |cUnmetPolicyPenalty |Total penalty for not meeting policy requirements whose slack is priced, for example a CO2 cap, energy share requirement, capacity reserve margin, minimum or maximum capacity requirement, hydrogen demand or hourly matching requirement |USD |
+| CO2 sequestration costs |cCO2 |Total annual cost of CO2 sequestration |USD |
+| Investment costs |cInv |Breakdown of `Fixed costs`: its annualized investment part. Network expansion is reported separately |USD |
+| Fixed O&M costs |cFom |Breakdown of `Fixed costs`: its fixed O&M part. `Investment costs` + `Fixed O&M costs` = `Fixed costs` |USD |
+| Grid connection costs (memo) |cGridConnection |Memo, written with co-located VRE+storage resources: the grid-connection part of `Fixed costs` |USD |
+| Hydrogen revenue |cHydrogenRevenue |Written with electrolyzers: revenue from hydrogen sales, as a negative cost |USD |
+| Market purchase costs |cMarketPurchase |Written with `Markets: 1`: cost of electricity bought from the external market |USD |
+| Market sales revenue |cMarketSales |Written with `Markets: 1`: revenue from electricity sold to the external market, as a negative cost |USD |
 
 For every row that can be attributed to a resource, the zone columns sum to the
-`Total` column, and `cTotal` is the sum of its component rows.
+`Total` column, and `Total cost` is the sum of its component rows. `Investment
+costs`, `Fixed O&M costs` and `Grid connection costs (memo)` repeat parts of
+`Fixed costs`, so they are not added to `Total cost` again.
 
-Three rows have no per-resource attribution (`cUnmetRsv`, `cNetworkExp` and
-`cUnmetPolicyPenalty`) and are written as empty cells in the zone columns, since
-those costs are system-wide. Empty cells read back as missing values while the
-column stays numeric. The `cTotal` row is therefore the one row whose zone
-columns do not sum to its `Total`: the difference is exactly the sum of these
-three system-wide rows.
-
-`cGridConnection`, written for co-located VRE+storage resources, is a memo: it
-repeats the grid-connection portion of `cFix` and is not added to `cTotal`.
+Three rows have no per-resource attribution (`Unmet operating reserve penalty`,
+`Network expansion costs` and `Unmet policy penalty`) and are written as empty
+cells in the zone columns, since those costs are system-wide. Empty cells read
+back as missing values while the column stays numeric. The `Total cost` row is
+therefore the one row whose zone columns do not sum to its `Total`: the
+difference is exactly the sum of these three system-wide rows.
 
 !!! note "Multi-stage runs"
     In multi-stage runs `costs.csv` is written once per stage, under
@@ -146,10 +151,10 @@ therefore gives the cost over the whole horizon, in present value at its start.
     solved. Under myopic foresight the objective charges only a single year of
     each annuity, so the remaining payments are added back when reporting;
     without that the two foresight modes would not be comparable. A consequence
-    is that in myopic runs the reported `cTotal` deliberately exceeds the
+    is that in myopic runs the reported `Total cost` deliberately exceeds the
     stage's own objective value.
 
-    Under perfect foresight the reported `cTotal`, summed across stages, is the
+    Under perfect foresight the reported `Total cost`, summed across stages, is the
     cost of the trajectory the algorithm converged on. This can differ slightly
     from the final upper bound in `stats_multi_stage.csv`, which records the best
     bound seen during iteration rather than the cost of the final forward pass.
@@ -271,7 +276,7 @@ This file includes subsidy revenue earned if a generator specified Min\_Cap is p
 
 ### 2.9 market.csv
 
-GenX writes this file when `Markets: 1`. It reports the electricity each zone buys from (`Market_Buy_z`) and sells to (`Market_Sell_z`) the external market in each time step, in MW, with the weighted annual sum in MWh in the `AnnualSum` row. Zones without a market report zeros. `Net_Purchase` is the system-wide total purchases minus total sales; a negative value means the system is a net seller. With `OutputFullTimeSeries: 1` and time domain reduction, the full time series is also written. The purchases and sales also appear as `Market_Buy` and `Market_Sell` rows in `power_balance.csv`, and their costs as `cMarketPurchase` and `cMarketSales` in `costs.csv`.
+GenX writes this file when `Markets: 1`. It reports the electricity each zone buys from (`Market_Buy_z`) and sells to (`Market_Sell_z`) the external market in each time step, in MW, with the weighted annual sum in MWh in the `AnnualSum` row. Zones without a market report zeros. `Net_Purchase` is the system-wide total purchases minus total sales; a negative value means the system is a net seller. With `OutputFullTimeSeries: 1` and time domain reduction, the full time series is also written. The purchases and sales also appear as `Market_Buy` and `Market_Sell` rows in `power_balance.csv`, and their costs as `Market purchase costs` and `Market sales revenue` in `costs.csv`.
 
 ## 3. Resources-specific outputs
 

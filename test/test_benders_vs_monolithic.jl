@@ -143,9 +143,9 @@ function run_objscale_test(optimizer; obj_scale::Real = 2, rtol::Float64 = OBJEC
             DataFrame)
         crow(k) = costs[findfirst(==(k), costs.Costs), :]
         for c in ["Total"; filter(n -> startswith(n, "Zone"), names(costs))]
-            @test crow("cInv")[c] + crow("cFom")[c] ≈ crow("cFix")[c] rtol = 1e-12
+            @test crow("Investment costs")[c] + crow("Fixed O&M costs")[c] ≈ crow("Fixed costs")[c] rtol = 1e-12
         end
-        @test crow("cInv").Total > 0
+        @test crow("Investment costs").Total > 0
 
         @test abs(ub - lb) / max(abs(ub), 1.0) ≤ rtol
 
@@ -474,7 +474,7 @@ function run_planning_costs_test()
         GenX.write_planning_problem_costs(dir, binputs, bsetup, benders_results, planning)
         plan = CSV.read(joinpath(dir, "planning_problem_costs.csv"), DataFrame)
         r(df, k) = df[findfirst(==(k), df.Costs), :]
-        for k in ("cFix", "cInv", "cFom"),
+        for k in ("Fixed costs", "Investment costs", "Fixed O&M costs"),
             c in ["Total"; filter(n -> startswith(n, "Zone"), names(mono))]
             @test r(plan, k)[c] ≈ r(mono, k)[c] rtol = 1e-9
         end

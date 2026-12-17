@@ -497,7 +497,7 @@ function zone_sum_gap(path, rows)
     return worst
 end
 
-const ATTRIBUTED_ROWS = ["cFix", "cVar", "cFuel", "cNSE", "cStart", "cCO2", "cInv", "cFom"]
+const ATTRIBUTED_ROWS = ["Fixed costs", "Variable O&M costs", "Fuel costs", "Non-served energy costs", "Start-up costs", "CO2 sequestration costs", "Investment costs", "Fixed O&M costs"]
 
 function test_investment_views()
     @testset "Investment views for both foresight modes" begin
@@ -569,23 +569,23 @@ function test_perfect_foresight_cost_reporting()
             # is the single strongest check: it ties the whole reported
             # breakdown back to the optimisation.
             stage_cost = objective_value(EP[p]) - value(EP[p][:vALPHA])
-            @test disc[p]["cTotal"] / scale ≈ stage_cost rtol=1e-10
+            @test disc[p]["Total cost"] / scale ≈ stage_cost rtol=1e-10
 
             # Under perfect foresight the model's own fixed-cost expression is
             # already the stage-level present value, so discounting is the only
             # thing left to do.
             g(sym) = haskey(EP[p].obj_dict, sym) ? value(EP[p][sym]) : 0.0
             model_fix = g(:eTotalCFix) + g(:eTotalCFixEnergy) + g(:eTotalCFixCharge)
-            @test disc[p]["cFix"] / scale ≈ DF * model_fix rtol=1e-12
+            @test disc[p]["Fixed costs"] / scale ≈ DF * model_fix rtol=1e-12
 
             # Operating costs are annual in the model, so they take the full
             # discount factor times the stage multiplier, and the undiscounted
             # view takes the stage length instead. Their ratio is a pure
             # function of the conventions, independent of the solution.
-            if disc[p]["cVar"] != 0
-                @test undisc[p]["cVar"] / disc[p]["cVar"] ≈ L / (DF * OM) rtol=1e-12
+            if disc[p]["Variable O&M costs"] != 0
+                @test undisc[p]["Variable O&M costs"] / disc[p]["Variable O&M costs"] ≈ L / (DF * OM) rtol=1e-12
             end
-            for row in ("cFuel", "cNSE", "cStart")
+            for row in ("Fuel costs", "Non-served energy costs", "Start-up costs")
                 disc[p][row] == 0 && continue
                 @test undisc[p][row] / disc[p][row] ≈ L / (DF * OM) rtol=1e-12
             end
@@ -598,29 +598,29 @@ function test_perfect_foresight_cost_reporting()
             end
             for tab in (disc[p], undisc[p])
                 rows = sum(get(tab, r, 0.0) for r in
-                ["cFix", "cVar", "cFuel", "cNSE", "cStart", "cUnmetRsv",
-                    "cNetworkExp", "cUnmetPolicyPenalty", "cCO2",
-                    "cHydrogenRevenue"])
-                @test tab["cTotal"] ≈ rows rtol=1e-12
+                ["Fixed costs", "Variable O&M costs", "Fuel costs", "Non-served energy costs", "Start-up costs", "Unmet operating reserve penalty",
+                    "Network expansion costs", "Unmet policy penalty", "CO2 sequestration costs",
+                    "Hydrogen revenue"])
+                @test tab["Total cost"] ≈ rows rtol=1e-12
             end
 
             # Undiscounted costs are never smaller: they omit the time value
             # but cover the same stage.
-            @test undisc[p]["cTotal"] > disc[p]["cTotal"]
+            @test undisc[p]["Total cost"] > disc[p]["Total cost"]
         end
 
         # Summed across stages, the discounted totals are the cost of the whole
         # trajectory the algorithm converged on.
         horizon = sum(objective_value(EP[p]) - value(EP[p][:vALPHA])
         for p in 1:nstages)
-        @test sum(disc[p]["cTotal"] for p in 1:nstages) / scale ≈ horizon rtol=1e-10
+        @test sum(disc[p]["Total cost"] for p in 1:nstages) / scale ≈ horizon rtol=1e-10
 
         # The horizon summary stacks the per-stage files without rescaling.
         summary = CSV.read(joinpath(outdir, "costs_multi_stage.csv"), DataFrame)
-        @test "cTotal" in summary.Costs
-        i = findfirst(==("cTotal"), summary.Costs)
+        @test "Total cost" in summary.Costs
+        i = findfirst(==("Total cost"), summary.Costs)
         for p in 1:nstages
-            @test summary[i, Symbol("TotalCosts_p$p")] ≈ disc[p]["cTotal"] rtol=1e-12
+            @test summary[i, Symbol("TotalCosts_p$p")] ≈ disc[p]["Total cost"] rtol=1e-12
         end
         @test isfile(joinpath(outdir, "costs_undiscounted_multi_stage.csv"))
         rm(outdir, recursive = true, force = true)
@@ -685,7 +685,7 @@ function test_myopic_cost_addback()
             if obj_inv > 0
                 # Reported investment is each resource's annual annuity paid
                 # over every year inside the horizon, discounted to the start.
-                reported_inv = disc["cFix"] / scale - DF * OM * obj_fom
+                reported_inv = disc["Fixed costs"] / scale - DF * OM * obj_fom
                 @test reported_inv ≈ DF * expect_inv_A rtol=1e-10
 
                 # It must exceed a plain discounting of what the objective
@@ -702,7 +702,7 @@ function test_myopic_cost_addback()
 
                 # The undiscounted view counts the same payments without time
                 # value, so it is larger still.
-                reported_inv_cf = undisc["cFix"] / scale -
+                reported_inv_cf = undisc["Fixed costs"] / scale -
                                   float(f.stage_length) * obj_fom
                 @test reported_inv_cf ≈ expect_inv_P rtol=1e-10
                 @test reported_inv_cf > reported_inv
@@ -717,15 +717,15 @@ function test_myopic_cost_addback()
             end
             for tab in (disc, undisc)
                 rows = sum(get(tab, r, 0.0) for r in
-                ["cFix", "cVar", "cFuel", "cNSE", "cStart", "cUnmetRsv",
-                    "cNetworkExp", "cUnmetPolicyPenalty", "cCO2",
-                    "cHydrogenRevenue"])
-                @test tab["cTotal"] ≈ rows rtol=1e-12
+                ["Fixed costs", "Variable O&M costs", "Fuel costs", "Non-served energy costs", "Start-up costs", "Unmet operating reserve penalty",
+                    "Network expansion costs", "Unmet policy penalty", "CO2 sequestration costs",
+                    "Hydrogen revenue"])
+                @test tab["Total cost"] ≈ rows rtol=1e-12
             end
 
             # Unlike perfect foresight, the reported total is deliberately not
             # the myopic objective: it includes annuities the objective omits.
-            @test disc["cTotal"] / scale > DF * objective_value(EP[p])
+            @test disc["Total cost"] / scale > DF * objective_value(EP[p])
         end
         rm(outdir, recursive = true, force = true)
     end
