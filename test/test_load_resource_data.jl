@@ -38,8 +38,19 @@ function prepare_inputs_true(test_path::AbstractString,
     GenX.rename!(dfGen, lowercase.(names(dfGen)))
     GenX.scale_resources_data!(dfGen, scale_factor)
     dfGen[!, :r_id] = 1:size(dfGen, 1)
-    inputs_true = load(joinpath(test_path, inputs_filename))
+    inputs_true = load_inputs_true(joinpath(test_path, inputs_filename))
     return dfGen, inputs_true
+end
+
+# Entries of inputs_after_loadgen.jld2 that the tests never read. They hold
+# InlineStrings 1.x strings (written by CSV 0.10), which JLD2 cannot rebuild
+# under InlineStrings 2 (used by CSV 1): reading them throws an InexactError.
+const UNUSED_INPUTS_TRUE_KEYS = ("dfGen", "dfVRE_STOR", "resources_d")
+
+function load_inputs_true(path::AbstractString)
+    jldopen(path, "r") do f
+        Dict(k => f[k] for k in keys(f) if k ∉ UNUSED_INPUTS_TRUE_KEYS)
+    end
 end
 
 function test_load_scaled_resources_data(gen, dfGen)
