@@ -497,7 +497,7 @@ function zone_sum_gap(path, rows)
     return worst
 end
 
-const ATTRIBUTED_ROWS = ["cFix", "cVar", "cFuel", "cNSE", "cStart", "cCO2"]
+const ATTRIBUTED_ROWS = ["cFix", "cVar", "cFuel", "cNSE", "cStart", "cCO2", "cInv", "cFom"]
 
 function test_investment_views()
     @testset "Investment views for both foresight modes" begin

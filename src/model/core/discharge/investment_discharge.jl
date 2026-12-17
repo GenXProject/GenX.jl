@@ -68,6 +68,9 @@ function investment_discharge!(EP::Model, inputs::Dict, setup::Dict)
     end
 
     create_empty_expression!(EP, :eTotalCFix)
+    # Investment and fixed O&M parts of eTotalCFix, for reporting only
+    create_empty_expression!(EP, :eTotalCInv)
+    create_empty_expression!(EP, :eTotalCFom)
 
     if MultiStage == 1
         @variable(EP, vEXISTINGCAP[y = 1:G]>=0)
@@ -126,21 +129,30 @@ function investment_discharge!(EP::Model, inputs::Dict, setup::Dict)
             eExistingCap[y]
         end)
 
-    ### Need editting ##
-    @expression(EP, eCFix[y in 1:G],
-        if y in NEW_CAP # Resources eligible for new capacity (Non-Retrofit)
+    ## Objective Function Expressions ##
+
+    # Annuitized investment cost; only resources eligible for new capacity
+    # (non-retrofit) have one
+    @expression(EP, eCInv[y in 1:G],
+        if y in NEW_CAP
             if y in CAP_SIZE_SCALED
-                inv_cost_per_mwyr(gen[y]) * cap_size(gen[y]) * vCAP[y] +
-                fixed_om_cost_per_mwyr(gen[y]) * eTotalCap[y]
+                inv_cost_per_mwyr(gen[y]) * cap_size(gen[y]) * vCAP[y]
             else
-                inv_cost_per_mwyr(gen[y]) * vCAP[y] +
-                fixed_om_cost_per_mwyr(gen[y]) * eTotalCap[y]
+                inv_cost_per_mwyr(gen[y]) * vCAP[y]
             end
         else
-            fixed_om_cost_per_mwyr(gen[y]) * eTotalCap[y]
+            AffExpr(0.0)
         end)
+    # Fixed O&M cost, on all installed capacity
+    @expression(EP, eCFom[y in 1:G],
+        fixed_om_cost_per_mwyr(gen[y]) * eTotalCap[y])
+    # Fixed cost = investment + fixed O&M; this is what enters the objective
+    @expression(EP, eCFix[y in 1:G], eCInv[y] + eCFom[y])
+
     # Sum individual resource contributions to fixed costs to get total fixed costs
     add_to_expression!(EP[:eTotalCFix], sum(EP[:eCFix][y] for y in 1:G))
+    add_to_expression!(EP[:eTotalCInv], sum(EP[:eCInv][y] for y in 1:G))
+    add_to_expression!(EP[:eTotalCFom], sum(EP[:eCFom][y] for y in 1:G))
 
     
     if !isempty(ALLAM_CYCLE_LOX)
@@ -188,29 +200,37 @@ function investment_discharge!(EP::Model, inputs::Dict, setup::Dict)
 
         # LOX storage tank capacity -> if they are not in WITH_LOX
         @constraint(EP, [y in setdiff(ALLAM_CYCLE_LOX, WITH_LOX)], eTotalCap_AllamcycleLOX[y,lox] == 0 )
-        # Fixed cost of each component in Allam Cycle w/ LOX
-        # Set of generator eligible for new sCO2 turbine
-        # Allam Cycle is eligible for unit commitment  
-        @expression(EP, eCFix_Allam[y in ALLAM_CYCLE_LOX, i in 1:3],
+        # Fixed cost of each component in Allam Cycle w/ LOX, split into
+        # investment (only for resources eligible for new capacity) and fixed O&M.
+        # Allam Cycle is eligible for unit commitment
+        @expression(EP, eCInv_Allam[y in ALLAM_CYCLE_LOX, i in 1:3],
             if y in NEW_CAP_Allam # Resources eligible for new capacity
                 if y in COMMIT_Allam  # Resource eligible for Unit commitment
-                    allam_dict[y,"inv_cost"][i] * allam_dict[y,"cap_size"][i] * EP[:vCAP_AllamCycleLOX][y, i]+
-                    allam_dict[y,"fom_cost"][i] * eTotalCap_AllamcycleLOX[y,i]
+                    allam_dict[y,"inv_cost"][i] * allam_dict[y,"cap_size"][i] * EP[:vCAP_AllamCycleLOX][y, i]
                 else
-                    allam_dict[y,"inv_cost"][i] * EP[:vCAP_AllamCycleLOX][y, i]+
-                    allam_dict[y,"fom_cost"][i] * eTotalCap_AllamcycleLOX[y,i]
+                    allam_dict[y,"inv_cost"][i] * EP[:vCAP_AllamCycleLOX][y, i]
                 end
             else
-                allam_dict[y,"fom_cost"][i]  * eTotalCap_AllamcycleLOX[y,i]
+                AffExpr(0.0)
             end)
+        @expression(EP, eCFom_Allam[y in ALLAM_CYCLE_LOX, i in 1:3],
+            allam_dict[y,"fom_cost"][i] * eTotalCap_AllamcycleLOX[y,i])
+        @expression(EP, eCFix_Allam[y in ALLAM_CYCLE_LOX, i in 1:3],
+            eCInv_Allam[y, i] + eCFom_Allam[y, i])
 
         # connect eCFix_Allam_Plant to eCFix
         @expression(EP, eCFix_Allam_Plant[y in ALLAM_CYCLE_LOX], sum(EP[:eCFix_Allam][y,i] for i in 1:3))
+        @expression(EP, eCInv_Allam_Plant[y in ALLAM_CYCLE_LOX], sum(EP[:eCInv_Allam][y,i] for i in 1:3))
+        @expression(EP, eCFom_Allam_Plant[y in ALLAM_CYCLE_LOX], sum(EP[:eCFom_Allam][y,i] for i in 1:3))
 
         @expression(EP, eTotalCFix_Allam, sum(EP[:eCFix_Allam_Plant][y] for y in  ALLAM_CYCLE_LOX ))
+        @expression(EP, eTotalCInv_Allam, sum(EP[:eCInv_Allam_Plant][y] for y in ALLAM_CYCLE_LOX))
+        @expression(EP, eTotalCFom_Allam, sum(EP[:eCFom_Allam_Plant][y] for y in ALLAM_CYCLE_LOX))
 
-        # add this to eTotalCFix
+        # add this to eTotalCFix, and its parts to eTotalCInv and eTotalCFom
         add_to_expression!(EP[:eTotalCFix], eTotalCFix_Allam)
+        add_to_expression!(EP[:eTotalCInv], eTotalCInv_Allam)
+        add_to_expression!(EP[:eTotalCFom], eTotalCFom_Allam)
 
         # system capacity equal to sCO2 turbine capacity
         @constraint(EP, [y in ALLAM_CYCLE_LOX], EP[:vCAP][y] == EP[:vCAP_AllamCycleLOX][y, sco2turbine])

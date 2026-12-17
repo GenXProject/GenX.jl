@@ -34,18 +34,25 @@ end
 Split one fixed-cost component into its investment and fixed O&M parts and
 accumulate all four views.
 
-A fixed-cost expression is `investment + fixed O&M`, and the two need different
-treatment when reporting a multi-stage run, so they have to be separated. Fixed
-O&M is recoverable because it is always `rate * capacity`; investment is then
-whatever remains.
+A fixed-cost expression is `investment + fixed O&M`. The model holds the fixed
+O&M part as its own expression (`fom_expr`, e.g. `eCFom` for `eCFix`), and the
+investment part is whatever remains. The split is reported in every run (the
+`cInv` and `cFom` rows) and, in a multi-stage run, the two parts are also
+rescaled differently.
 
 Both parts are recovered to *annual* terms first, undoing the scaling
 `configure_multi_stage_inputs` applied, and then re-scaled:
 
   * `fix`        the model's own value, used as-is for single-stage runs
-  * `fix_fom`    annual fixed O&M
+  * `fix_fom`    fixed O&M for one year: the model's `fom_expr` divided by
+                `OPEXMULT` in a multi-stage run, or the model's value
+                unchanged in a single-stage run
   * `fix_inv_A`  investment over the annuities falling inside the horizon
   * `fix_inv_P`  investment as an undiscounted cash flow
+
+`fix_inv_A` and `fix_inv_P` are only filled in a multi-stage run, which is
+signalled by passing the stage's annuity factors as `ann`; single-stage runs
+pass `nothing`.
 
 Under perfect foresight the investment field already holds the overnight capital
 cost, so dividing by the annuity factor recovers the annuity. Under myopic it
@@ -55,19 +62,19 @@ add-back is what makes the two modes comparable.
 
 `val` evaluates a JuMP expression; it defaults to `value`, the solved model's value.
 """
-function _accumulate_fixed!(acc, expr, ids, fom_per_unit, cap_expr,
+function _accumulate_fixed!(acc, expr, ids, fom_expr,
         ann, model_opexmult, myopic, val::Function = value)
     for y in ids
         total = val(expr[y])
+        fom_scaled = val(fom_expr[y])
         acc.fix[y] += total
+        acc.fix_fom[y] += fom_scaled / model_opexmult
         ann === nothing && continue
 
-        fom_scaled = fom_per_unit(y) * val(cap_expr[y])
         inv_scaled = total - fom_scaled
         A, P = ann.annuity[y], ann.payment_years[y]
 
         inv_A, inv_P = _investment_views(inv_scaled, A, P, myopic)
-        acc.fix_fom[y] += fom_scaled / model_opexmult
         acc.fix_inv_A[y] += inv_A
         acc.fix_inv_P[y] += inv_P
     end
@@ -151,13 +158,13 @@ function fixed_cost_breakdown(EP::Model, inputs::Dict, setup::Dict; val::Functio
               "means configure_multi_stage_inputs did not run for this stage."
     end
     if multistage && !isempty(ALLAM_CYCLE_LOX)
-        # Allam fixed costs are accumulated whole, without the investment/O&M
-        # split, because the loader refuses Allam in multi-stage mode. If that
-        # restriction is ever lifted, they would silently vanish from the
+        # Allam fixed costs are accumulated without annuity factors, because
+        # the loader refuses Allam in multi-stage mode. If that restriction is
+        # ever lifted, their investment would silently vanish from the
         # discounted and undiscounted views rather than be mis-stated.
         error("Allam Cycle LOX resources are not supported in multi-stage cost " *
-              "reporting: their fixed costs are not split into investment and " *
-              "fixed O&M, so they cannot be rescaled per stage.")
+              "reporting: there are no annuity factors for their investment " *
+              "costs, so they cannot be rescaled per stage.")
     end
     factors = multistage ? inputs["MULTISTAGE_COST_FACTORS"] : nothing
     myopic = multistage && setup["MultiStageSettingsDict"]["Myopic"] == 1
@@ -179,18 +186,17 @@ function fixed_cost_breakdown(EP::Model, inputs::Dict, setup::Dict; val::Functio
     # --- Fixed costs -------------------------------------------------------
     # eTotalCFix is the sum of eCFix over all resources plus the Allam plant
     # term, so both are needed here to reproduce it.
-    _accumulate_fixed!(acc, EP[:eCFix], 1:G,
-        y -> fixed_om_cost_per_mwyr(gen[y]), EP[:eTotalCap],
+    _accumulate_fixed!(acc, EP[:eCFix], 1:G, EP[:eCFom],
         ann(:discharge), model_opexmult, myopic, val)
     !isempty(STOR_ALL) && _accumulate_fixed!(acc, EP[:eCFixEnergy], STOR_ALL,
-        y -> fixed_om_cost_per_mwhyr(gen[y]), EP[:eTotalCapEnergy],
-        ann(:energy), model_opexmult, myopic, val)
+        EP[:eCFomEnergy], ann(:energy), model_opexmult, myopic, val)
     !isempty(STOR_ASYMMETRIC) && _accumulate_fixed!(acc, EP[:eCFixCharge],
-        STOR_ASYMMETRIC, y -> fixed_om_cost_charge_per_mwyr(gen[y]),
-        EP[:eTotalCapCharge], ann(:charge), model_opexmult, myopic, val)
+        STOR_ASYMMETRIC, EP[:eCFomCharge], ann(:charge), model_opexmult, myopic, val)
     if !isempty(ALLAM_CYCLE_LOX)
-        # Allam is refused in multi-stage, so it never needs the split.
-        _accumulate!(fix, EP[:eCFix_Allam_Plant], ALLAM_CYCLE_LOX, val)
+        # Allam is refused in multi-stage, so it only needs the single-stage
+        # split, for which there is no annuity rescaling.
+        _accumulate_fixed!(acc, EP[:eCFix_Allam_Plant], ALLAM_CYCLE_LOX,
+            EP[:eCFom_Allam_Plant], nothing, model_opexmult, myopic, val)
     end
 
     # --- Co-located VRE+storage -------------------------------------------
@@ -198,36 +204,23 @@ function fixed_cost_breakdown(EP::Model, inputs::Dict, setup::Dict; val::Functio
     # resource-id space as everything else. Their variable O&M is collected in
     # operational_cost_breakdown.
     if !isempty(VRE_STOR)
-        vs = gen.VreStorage
-        by_rid(y, sym) = by_rid_res(y, sym, vs)
-        # (expression, id set, per-unit O&M field, capacity expression,
-        #  annuity component). The O&M field and the annuity component differ
-        #  per component, which is why this cannot be a single lookup.
+        # (fixed-cost expression, its fixed O&M part, id set, annuity component)
         fix_components = [
-            (:eCFixDC, "VS_DC", :fixed_om_inverter_cost_per_mwyr, :eTotalCap_DC, :dc),
-            (:eCFixSolar, "VS_SOLAR", :fixed_om_solar_cost_per_mwyr,
-                :eTotalCap_SOLAR, :solar),
-            (:eCFixWind, "VS_WIND", :fixed_om_wind_cost_per_mwyr,
-                :eTotalCap_WIND, :wind),
-            (:eCFixElec, "VS_ELEC", :fixed_om_elec_cost_per_mwyr,
-                :eTotalCap_ELEC, :elec),
-            (:eCFixEnergy_VS, "VS_STOR", :fixed_om_cost_per_mwhyr,
-                :eTotalCap_STOR, :stor_vs),
-            (:eCFixCharge_DC, "VS_ASYM_DC_CHARGE", :fixed_om_cost_charge_dc_per_mwyr,
-                :eTotalCapCharge_DC, :charge_dc),
-            (:eCFixDischarge_DC, "VS_ASYM_DC_DISCHARGE",
-                :fixed_om_cost_discharge_dc_per_mwyr, :eTotalCapDischarge_DC,
+            (:eCFixDC, :eCFomDC, "VS_DC", :dc),
+            (:eCFixSolar, :eCFomSolar, "VS_SOLAR", :solar),
+            (:eCFixWind, :eCFomWind, "VS_WIND", :wind),
+            (:eCFixElec, :eCFomElec, "VS_ELEC", :elec),
+            (:eCFixEnergy_VS, :eCFomEnergy_VS, "VS_STOR", :stor_vs),
+            (:eCFixCharge_DC, :eCFomCharge_DC, "VS_ASYM_DC_CHARGE", :charge_dc),
+            (:eCFixDischarge_DC, :eCFomDischarge_DC, "VS_ASYM_DC_DISCHARGE",
                 :discharge_dc),
-            (:eCFixCharge_AC, "VS_ASYM_AC_CHARGE", :fixed_om_cost_charge_ac_per_mwyr,
-                :eTotalCapCharge_AC, :charge_ac),
-            (:eCFixDischarge_AC, "VS_ASYM_AC_DISCHARGE",
-                :fixed_om_cost_discharge_ac_per_mwyr, :eTotalCapDischarge_AC,
+            (:eCFixCharge_AC, :eCFomCharge_AC, "VS_ASYM_AC_CHARGE", :charge_ac),
+            (:eCFixDischarge_AC, :eCFomDischarge_AC, "VS_ASYM_AC_DISCHARGE",
                 :discharge_ac)
         ]
-        for (sym, key, fom_field, cap_sym, ann_key) in fix_components
+        for (sym, fom_sym, key, ann_key) in fix_components
             ids = inputs[key]
-            isempty(ids) || _accumulate_fixed!(acc, EP[sym], ids,
-                y -> by_rid(y, fom_field), EP[cap_sym],
+            isempty(ids) || _accumulate_fixed!(acc, EP[sym], ids, EP[fom_sym],
                 ann(ann_key), model_opexmult, myopic, val)
         end
 
@@ -238,8 +231,7 @@ function fixed_cost_breakdown(EP::Model, inputs::Dict, setup::Dict; val::Functio
         # that eCFix scales the investment term by Cap_Size for a resource in
         # CAP_SIZE_SCALED and eCGrid does not. Reading eCFix keeps the memo
         # equal to the cFix it is quoting in every configuration.
-        _accumulate_fixed!(grid_acc, EP[:eCFix], VRE_STOR,
-            y -> fixed_om_cost_per_mwyr(gen[y]), EP[:eTotalCap],
+        _accumulate_fixed!(grid_acc, EP[:eCFix], VRE_STOR, EP[:eCFom],
             ann(:discharge), model_opexmult, myopic, val)
     end
 
@@ -290,8 +282,9 @@ function fixed_cost_breakdown(EP::Model, inputs::Dict, setup::Dict; val::Functio
     haskey(EP.obj_dict, :vslack_term) && (policy_penalty += val(EP[:vslack_term]))
 
     return (fix = fix, grid = grid, netexp = netexp, policy_penalty = policy_penalty,
-        # Multi-stage views; zero-filled and unused for single-stage runs.
+        # Fixed O&M part of `fix` for one year (divided by OPEXMULT in multi-stage); filled for every run.
         fix_fom = acc.fix_fom,
+        # Multi-stage views; zero-filled and unused for single-stage runs.
         fix_inv_A = acc.fix_inv_A,
         fix_inv_P = acc.fix_inv_P,
         grid_fom = grid_acc.fix_fom,
@@ -518,6 +511,10 @@ runs:
     is what the objective function weighs
   * `:undiscounted` – cash flows over the stage, with no time value
 
+`cInv` and `cFom` split `cFix` into its investment and fixed O&M parts, so
+`cInv + cFom == cFix` in every view; like `cGridConnection`, they are not added
+again into `cTotal`.
+
 Rows without a per-resource attribution (`cUnmetRsv`, `cNetworkExp`,
 `cUnmetPolicyPenalty`) and the `cGridConnection` memo row are written as empty
 cells in the zone columns, matching the system-wide nature of those terms.
@@ -561,6 +558,10 @@ function assemble_costs(bd::NamedTuple, inputs::Dict, setup::Dict;
     # For the model view the fixed-cost vector already holds investment and O&M
     # combined, so the O&M multiplier is zero to avoid adding it twice.
     fix_v = inv_mult .* inv_vec .+ fom_mult .* bd.fix_fom
+    # Investment and fixed O&M parts of fix_v. In the model view inv_vec is the
+    # whole fixed cost, so the investment part is what remains after fixed O&M.
+    fom_v = use_model ? bd.fix_fom : fom_mult .* bd.fix_fom
+    inv_v = use_model ? fix_v .- fom_v : inv_mult .* inv_vec
     grid_v = inv_mult .* grid_inv .+ fom_mult .* bd.grid_fom
     netexp_v = inv_mult * netexp_inv
     var_v, fuel_v = opex_mult .* bd.var, opex_mult .* bd.fuel
@@ -572,7 +573,7 @@ function assemble_costs(bd::NamedTuple, inputs::Dict, setup::Dict;
     policy_v = opex_mult * bd.policy_penalty
 
     cost_list = ["cTotal", "cFix", "cVar", "cFuel", "cNSE", "cStart",
-        "cUnmetRsv", "cNetworkExp", "cUnmetPolicyPenalty", "cCO2"]
+        "cUnmetRsv", "cNetworkExp", "cUnmetPolicyPenalty", "cCO2", "cInv", "cFom"]
     !isempty(VRE_STOR) && push!(cost_list, "cGridConnection")
     !isempty(ELECTROLYZER_ALL) && push!(cost_list, "cHydrogenRevenue")
     bd.has_markets && append!(cost_list, ["cMarketPurchase", "cMarketSales"])
@@ -595,7 +596,9 @@ function assemble_costs(bd::NamedTuple, inputs::Dict, setup::Dict;
         unmet_rsv_v,
         netexp_v,
         policy_v,
-        sum(co2_v)]
+        sum(co2_v),
+        sum(inv_v),
+        sum(fom_v)]
     !isempty(VRE_STOR) && push!(total, sum(grid_v))
     !isempty(ELECTROLYZER_ALL) && push!(total, sum(h2_v))
     bd.has_markets && append!(total, [sum(mkt_buy_v), sum(mkt_sell_v)])
@@ -623,7 +626,8 @@ function assemble_costs(bd::NamedTuple, inputs::Dict, setup::Dict;
         # empty cell, which keeps the column numeric when read back; a string
         # placeholder would turn the whole column into text.
         col = Any[zone_total, zone_fix, zone_var, zone_fuel, zone_nse,
-            zone_start, missing, missing, missing, zone_co2]
+            zone_start, missing, missing, missing, zone_co2,
+            zsum(inv_v), zsum(fom_v)]
         !isempty(VRE_STOR) && push!(col, missing)
         !isempty(ELECTROLYZER_ALL) && push!(col, zone_h2)
         bd.has_markets && append!(col, [zone_mkt_buy, zone_mkt_sell])

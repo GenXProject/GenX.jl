@@ -462,9 +462,11 @@ end
                 @test names(costs_b) == names(costs_m)
                 total(c) = c[c.Costs .== "cTotal", :Total][1]
                 @test maximum(abs.(costs_b.Total .- costs_m.Total)) <= COST_RTOL * total(costs_m)
-                # cTotal is the sum of its component rows.
-                rows = costs_b[costs_b.Costs .!= "cTotal", :Total]
+                # cTotal is the sum of its component rows; cInv and cFom split cFix.
+                rows = costs_b[[c ∉ ("cTotal", "cInv", "cFom") for c in costs_b.Costs], :Total]
                 @test sum(skipmissing(rows)) ≈ total(costs_b) rtol = 1e-9
+                tot(c, k) = c[c.Costs .== k, :Total][1]
+                @test tot(costs_b, "cInv") + tot(costs_b, "cFom") ≈ tot(costs_b, "cFix") rtol = 1e-9
             end
 
             # Writers that write_outputs suppresses for multi-stage runs.
@@ -736,8 +738,10 @@ end
                 @test costs_b.Costs == costs_d.Costs
                 total(c) = c[c.Costs .== "cTotal", :Total][1]
                 @test abs(total(costs_b) - total(costs_d)) / total(costs_d) <= COST_RTOL
-                rows = costs_b[costs_b.Costs .!= "cTotal", :Total]
+                rows = costs_b[[c ∉ ("cTotal", "cInv", "cFom") for c in costs_b.Costs], :Total]
                 @test sum(skipmissing(rows)) ≈ total(costs_b) rtol = 1e-9
+                tot(c, k) = c[c.Costs .== k, :Total][1]
+                @test tot(costs_b, "cInv") + tot(costs_b, "cFom") ≈ tot(costs_b, "cFix") rtol = 1e-9
             end
         end
 

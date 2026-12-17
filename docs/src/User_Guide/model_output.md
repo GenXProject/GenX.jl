@@ -85,6 +85,8 @@ Reports optimal objective function value and contribution of each term by zone.
 | :------------ | :-----------|:-----------|
 | cTotal |Total objective function value |USD |
 | cFix |Total annualized investment and fixed operating & maintainenance (FOM) costs associated with all resources |USD |
+| cInv |Investment part of `cFix`: total annualized investment costs associated with all resources (network expansion is reported separately, in `cNetworkExp`) |USD |
+| cFom |Fixed O&M part of `cFix`: total annual fixed operating & maintenance costs associated with all resources. `cInv + cFom = cFix`, so these two rows are not added again into `cTotal` |USD |
 | cVar |Total annual variable cost associated with all resources; includes fuel costs for thermal plants |USD |
 | cNSE |Total annual cost of non-served energy |USD |
 | cStart |Total annual cost of start-up of thermal power plants| USD |
