@@ -34,11 +34,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New example system `example_systems/13_three_zones_w_markets/`, in which Massachusetts trades with an external market, monolithic test `test/test_markets.jl` (purchase and sale limits, import CO2, cost rows, `market.csv` and the market rows of `power_balance.csv`), and Benders test case `test/benders/13_three_zones_w_markets/`.
 - Transmission lines can have a different capacity and loss percentage in each direction, through the optional `Line_Max_Flow_Reverse_MW` and `Line_Loss_Percentage_Reverse` columns of `Network.csv`. Blank cells and missing columns fall back to the forward values, so existing cases are unchanged. Expansion stays symmetric: each MW of reinforcement adds capacity in both directions at the single cost `Line_Reinforcement_Cost_per_MWyr`, so the reverse capacity equals the forward capacity plus a fixed offset. `Line_Loss_Percentage_Reverse` applies when `Trans_Loss_Segments = 1`; with quadratic losses the per-line resistance applies in both directions. A warning is issued when lines have different capacities by direction and `DC_OPF = 1`, and when a line with capacity in only one direction can be expanded, since expansion opens both directions. Multi-stage runs with `NetworkExpansion = 1`, monolithic or Benders, require the offset between reverse and forward capacity to be the same in every stage, and, when `Line_Max_Flow_Possible_MW` bounds the loss constraints (quadratic losses, or linear losses with `UCommit = 1`), require it to be at least the line's stage 1 capacity and not to decrease between stages. Based on the asymmetric transmission work by Sambuddha Chakrabarti (#789).
 - New example system `example_systems/14_three_zones_w_asymmetric_transmission/` and test suite `test/test_asymmetric_transmission.jl`.
+- New `TimeSeriesFormat` setting to write time-series outputs as gzipped CSV
+(`csv.gz`) or Parquet (`parquet`, long layout).
+- New `OutputSink` setting to write all outputs as tables in one DuckDB
+database (`duckdb`). Parquet and DuckDB output use DuckDB.jl, now a GenX
+dependency.
+- Method of Morris test, `test/test_methodofmorris.jl`, checking the sensitivity
+results for a three-zone case against a stored reference.
 
 - Benders decomposition for myopic multi-stage runs: `Benders: 1` now works with `MultiStage: 1` and `Myopic: 1`, solving each stage as a single-stage Benders problem that starts from the capacities the previous stage reported. Results go to `results_benders`, with the same `costs.csv`, `costs_undiscounted.csv` and multi-stage summary files as a monolithic run. Previously that combination stopped with an error while the model was being built. The staged DC-OPF passes now raise an error in multi-stage runs. See the User Guide section on Benders with multi-stage planning. Example 6 gains a `Run_benders.jl`, which runs without its CO2 cap.
 - Benders decomposition for perfect-foresight multi-stage runs: with `MultiStage: 1`, `Myopic: 0` and `Benders: 1`, one Benders run solves all stages together, in place of dual dynamic programming. The planning problem holds every stage's investment decisions, tied together by the same links dual dynamic programming enforces between stages, and there is one subproblem per representative period of every stage, its costs discounted to present value. With markets, each subproblem's lower bound for market sales is discounted the same way. Results are written per stage to `results_benders`, as for myopic runs.
 
 ### Changed
+- **Breaking (output):** the `Transmission_NetExport` row of `power_balance.csv` is renamed `Transmission_NetImport`, in monolithic and Benders runs. The values are unchanged: the row has always reported net imports into the zone (positive when the zone imports), so the old name had the sign backwards. Scripts that read this row by name need the new name (#853).
+- **Breaking (output):** the rows of `costs.csv`, `costs_undiscounted.csv`, `costs_multi_stage.csv`, `costs_undiscounted_multi_stage.csv` and `planning_problem_costs.csv` now carry plain-English names instead of short codes, for example `Total cost` for `cTotal`, `Fixed costs` for `cFix` and `Variable O&M costs` for `cVar`. Scripts that read these files by row code need the new names; the User Guide's `costs.csv` table lists every name with its former code (#842).
+- Fixed costs are now split into investment and fixed O&M. Every fixed-cost expression has an investment part and a fixed O&M part, for example `eCInv` and `eCFom` with `eCFix = eCInv + eCFom` (likewise for storage energy and charge capacity, every co-located VRE+storage component and Allam Cycle LOX), with system totals `eTotalCInv` and `eTotalCFom`. The objective is unchanged. `costs.csv` (including `costs_undiscounted.csv` in multi-stage runs) gains `cInv` and `cFom` rows, which add up to `cFix` (#809, #890).
 - `cost_breakdown` is now the combination of `fixed_cost_breakdown` (investment and fixed costs) and `operational_cost_breakdown` (operating costs), so that Benders runs can take the first from the planning problem and sum the second over the subproblems. Monolithic cost outputs are unchanged.
 - `write_costs` split into `cost_breakdown`, which attributes each cost term to a resource, and `assemble_costs`, which applies scaling and builds the table. System totals and zone columns are now derived from one attribution rather than accumulated independently, so the zone columns sum to the `Total` column by construction. This is groundwork for multi-stage cost discounting.
 - `capacity_decisions.jl` refactored to support both monolithic and Benders decomposition modes, cleanly separating capacity (master problem) and operational (subproblem) variables.
@@ -47,12 +57,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed support for Julia 1.6-1.8
 - Removed support for Julia 1.9 (minimum is now Julia 1.10, the LTS release)
 - Updated tests to run with a Project.toml so we can specify HiGHS version to avoid test hanging
+- All time-series outputs are now written through one function,
+`write_timeseries`, from a `TimeSeriesOutput`, and other output tables through
+`write_table`. Default CSV output is unchanged.
+- GenX now allows CSV.jl 1 as well as 0.10.
+- Removed the unused dependencies DataStructures, NearestNeighbors and
+RecursiveArrayTools. NearestNeighbors is still installed through Clustering, and
+is no longer capped by GenX's compat bounds.
 
 ### Fixed
 - Quadratic transmission losses (`Trans_Loss_Segments` ≥ 2) no longer fail with a `MethodError` when computing the loss coefficient, which squared the `kV` vector with `^` rather than `.^`.
 - `Network.csv` values outside their valid range now give a warning that names the column and lines: a negative `Line_Max_Flow_MW`, or a `Line_Loss_Percentage` outside [0, 1) (it is a fraction, so a value of 1 or more is most likely a percentage). These files previously loaded with no message, and still load.
 - The input guide now gives the column names that quadratic transmission losses read, `Line_Resistance_Ohms` and `Line_Voltage_kV`, rather than `Ohms` and `kV`.
 - The input guide no longer says `Line_Max_Reinforcement_MW` is unused in multi-stage runs. It limits the capacity added to a line in each stage, in single-stage and multi-stage runs alike; `Line_Max_Flow_Possible_MW` limits the total across stages.
+- The full-year reconstruction of time-series outputs (`OutputFullTimeSeries: 1`) now labels every hour once when `WeightTotal` is not a whole number of representative periods. The hours after the last whole period depended on how many header rows a file had: outputs with an `AnnualSum` row (such as `power.csv`) skipped the first of them, and outputs with one header row (such as `prices.csv`) repeated the last hour of the last whole period. Those files now repeat the last hours of the year, as files with two header rows already did.
+- `planning_problem_costs.csv` (single-stage Benders) now takes its fixed costs from the same per-resource breakdown as `costs.csv`. Its `cFix` previously left out the fixed costs of co-located VRE+storage components (inverter, solar, wind, storage, electrolyzer and asymmetric charge/discharge capacity), and its zone columns also left out Allam Cycle LOX plants. The file also gains `cInv` and `cFom` rows.
 - Corrected investment and operational constraints in `allamcyclelox.jl` that caused incorrect capacity accounting for the Allam Cycle with LOX storage resource type.
 - Fixed effective capacity calculation in the capacity reserve margin subproblem for co-located VRE+storage resources with long-duration storage.
 - The Benders planning problem no longer multiplies the operating-cost approximations `vTHETA` by `ObjScale`. Each one approximates a subproblem objective that already includes `ObjScale`, so with `ObjScale ≠ 1` operating costs were weighted by `ObjScale²` against investment costs, and the reported upper bound was off as well (by 12% on example 1 with `ObjScale: 2`). Results with the default `ObjScale: 1` are unchanged.
@@ -78,6 +97,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `costs.csv` now accounts for every term that reaches the objective function, so `cTotal` equals the sum of its component rows. Capacity-reserve-margin virtual charge and discharge costs join `cVar`; the hourly matching slack, the multi-stage retrofit lifetime slack, and the two long-duration storage slack penalties (`eObjSlack`, `eObjSlackVreStor`) join `cUnmetPolicyPenalty`. Start-up fuel is now summed over all resources, matching `eTotalCFuelStart`.
 - Corrected the resource set used for co-located VRE+storage AC discharge variable O&M in `eTotalCVarStor` (`vre_stor.jl`). The term summed `eCVar_Discharge_AC` over `AC_CHARGE` instead of `AC_DISCHARGE`, so resources with `STOR_AC_DISCHARGE` set but not `STOR_AC_CHARGE` (or vice versa) were charged the wrong AC discharge O&M in the objective function. No example system exercises this path, as all co-located cases set both flags to 0.
 - `costs.csv` now includes the electrolyzer component's fixed cost (`eTotalCFixElec`) in the system-wide `cFix` total. Previously this term was counted in the per-zone columns but omitted from the `Total` column, so the zone columns did not sum to the total for co-located VRE+storage resources with an electrolyzer component.
+- The Method of Morris failed on Windows with a `SystemError`: it silenced each solve
+by opening `/dev/null`, which only exists on Linux and macOS. It now uses
+Julia's `devnull`.
+
+### Deprecated
+- The `Min_Power` column of `Hydro.csv` and `min_power(r::Hydro)` are deprecated in favour of `Min_Flow` and `min_flow(r::Hydro)`, since the value is a minimum outflow (generation plus spillage). `Min_Power` is still read when `Min_Flow` is absent (#864).
 
 ## [0.4.6] - 2026-01-06
 

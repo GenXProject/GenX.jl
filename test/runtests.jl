@@ -38,6 +38,10 @@ end
         include("test_electrolyzer.jl")
     end
 
+    @testset "Method of Morris" begin
+        include("test_methodofmorris.jl")
+    end
+
     @testset "Fusion" begin
         include("test_fusion.jl")
     end

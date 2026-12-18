@@ -55,6 +55,6 @@ function write_hourly_matching_revenue(path::AbstractString,
         dfHMRevenue = hcat(dfHMRevenue, DataFrame([temphmrev], [Symbol("HM_$i")]))
     end
     dfHMRevenue.AnnualSum = annual_sum
-    CSV.write(joinpath(path, "HourlyMatchingRevenue.csv"), dfHMRevenue)
+    write_table(path, "HourlyMatchingRevenue", dfHMRevenue)
     return dfHMRevenue
 end

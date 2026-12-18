@@ -68,5 +68,5 @@ function write_nw_expansion(path::AbstractString, inputs::Dict, setup::Dict, EP:
         cont_value = l -> value(EP[:vNEW_TRANS_CAP][l]),
         disc_value = l -> value(EP[:vNEW_TRANS_LINES][l]))
 
-    CSV.write(joinpath(path, "network_expansion.csv"), dfTransCap)
+    write_table(path, "network_expansion", dfTransCap)
 end
