@@ -17,6 +17,14 @@ Power flow, $\Phi_{l,t}$, on each line (or more likely a `path' aggregating flow
 	&-\varphi^{cap}_{l} \leq  \Phi_{l,t} \leq \varphi^{cap}_{l} , &\quad \forall l \in \mathcal{L},\forall t  \in \mathcal{T}\\
 \end{aligned}
 ```
+A line can have a different capacity in each direction (`Line_Max_Flow_Reverse_MW`). Then $\varphi^{cap}_{l}$ is the capacity in the forward direction (from `Start_Zone` to `End_Zone`, positive $\Phi_{l,t}$) and $\varphi^{cap,rev}_{l}$ is the capacity in the reverse direction. Expansion adds the same capacity in both directions, so $\varphi^{cap,rev}_{l} = \varphi^{cap}_{l} + \delta_{l}$, where the fixed offset $\delta_{l}$ is the difference between the reverse and forward input capacities (see [`add_reverse_trans_capacity!`](@ref)):
+```math
+\begin{aligned}
+	&-\varphi^{cap,rev}_{l} \leq  \Phi_{l,t} \leq \varphi^{cap}_{l} , &\quad \forall l \in \mathcal{L},\forall t  \in \mathcal{T}\\
+\end{aligned}
+```
+For lines with the same capacity in both directions, $\delta_{l} = 0$ and every constraint below reduces to its symmetric form.
+
 **Accounting for Transmission Losses**
 Transmission losses due to power flows can be accounted for in three different ways. The first option is to neglect losses entirely, setting the value of the losses function to zero for all lines at all hours. The second option is to assume that losses are a fixed percentage, $\varphi^{loss}_{l}$, of the magnitude of power flow on each line, $\mid \Phi_{l,t} \mid$ (e.g., losses are a linear function of power flows). Finally, the third option is to calculate losses, $\ell_{l,t}$, by approximating a quadratic-loss function of power flow across the line using a piecewise-linear function with total number of segments equal to the size of the set $\mathcal{M}$.
 ```math
@@ -34,6 +42,13 @@ For the second option, an absolute value approximation is utilized to calculate 
 	&\Phi^{+}_{l,t}  + \Phi^{-}_{l,t} \leq \varphi^{cap}_{l}, &\quad \forall l \in \mathcal{L}, \forall t  \in \mathcal{T}
 \end{aligned}
 ```
+A line can have a different loss percentage for reverse flows (`Line_Loss_Percentage_Reverse`), $\varphi^{loss,rev}_{l}$, so the losses are $\varphi^{loss}_{l} \Phi^{+}_{l,t} + \varphi^{loss,rev}_{l} \Phi^{-}_{l,t}$. For lines with a different capacity in each direction, the auxiliary flows are bounded by the larger capacity, and each by the capacity in its own direction:
+```math
+\begin{aligned}
+	&\Phi^{+}_{l,t}  + \Phi^{-}_{l,t} \leq \varphi^{cap}_{l} + \max(\delta_{l}, 0), &\quad \forall l \in \mathcal{L}, \forall t  \in \mathcal{T}\\
+	&\Phi^{+}_{l,t} \leq \varphi^{cap}_{l}, \quad \Phi^{-}_{l,t} \leq \varphi^{cap,rev}_{l}, &\quad \forall l \in \mathcal{L}, \delta_{l} \neq 0, \forall t  \in \mathcal{T}
+\end{aligned}
+```
 If discrete unit commitment decisions are modeled, ``phantom losses'' can be observed wherein the auxiliary variables for flows in both directions ($\Phi^{+}_{l,t}$ and $\Phi^{-}_{l,t}$) are both increased to produce increased losses so as to avoid cycling a thermal generator and incurring start-up costs or opportunity costs related to minimum down times. This unrealistic behavior can be eliminated via inclusion of additional constraints and a set of auxiliary binary variables, $ON^{+}_{l,t} \in {0,1} \forall l \in \mathcal{L}$. Then the following additional constraints are created:
 ```math
 \begin{aligned}
@@ -49,7 +64,12 @@ where $TransON^{+}_{l,t}$ is a continuous variable, representing the product of 
 	TransON^{+}_{l,t} \geq \varphi^{cap}_{l} - (\overline{\varphi^{cap}_{l}} + \overline{\bigtriangleup\varphi^{cap}_{l}}) \times(1- TransON^{+}_{l,t}),  &\quad \forall l \in \mathcal{L}, \forall t  \in \mathcal{T} \\
 \end{aligned}
 ```
-These constraints permit only the positive or negative auxiliary flow variables to be non-zero at a given time period, not both.
+These constraints permit only the positive or negative auxiliary flow variables to be non-zero at a given time period, not both. For lines with a different capacity in each direction, the bound on $\Phi^{-}_{l,t}$ uses the reverse capacity. Since $\varphi^{cap,rev}_{l} \times ON^{+}_{l,t} = TransON^{+}_{l,t} + \delta_{l} \times ON^{+}_{l,t}$, it stays linear:
+```math
+\begin{aligned}
+	\Phi^{-}_{l,t} \leq \varphi^{cap,rev}_{l} - TransON^{+}_{l,t} - \delta_{l} \times ON^{+}_{l,t}, &\quad  \forall l \in \mathcal{L}, \forall t  \in \mathcal{T}
+\end{aligned}
+```
 For the third option, losses are calculated as a piecewise-linear approximation of a quadratic function of power flows. In order to do this, we represent the absolute value of the line flow variable by the sum of positive stepwise flow variables $(\mathcal{S}^{+}_{m,l,t}, \mathcal{S}^{-}_{m,l,t})$, associated with each partition of line losses computed using the corresponding linear expressions. This can be understood as a segmentwise linear fitting (or first order approximation) of the quadratic losses function. The first constraint below computes the losses a the accumulated sum of losses for each linear stepwise segment of the approximated quadratic function, including both positive domain and negative domain segments. A second constraint ensures that the stepwise variables do not exceed the maximum size per segment. The slope and maximum size for each segment are calculated as per the method in \cite{Zhang2013}.
 ```math
 \begin{aligned}
@@ -71,6 +91,7 @@ Next, a constraint ensures that the sum of auxiliary segment variables ($m \geq 
 	&\sum_{m \in [1:M]} (\mathcal{S}^{-}_{m,l,t}) - \mathcal{S}^{-}_{0,l,t}  =  - \Phi_{l,t}
 \end{aligned}
 ```
+For lines with a different capacity in each direction, the segments for positive flows ($\mathcal{S}^{+}_{m,l,t}$) span the maximum possible forward flow, $\overline{\varphi^{cap}_{l}} + \overline{\bigtriangleup\varphi^{cap}_{l}}$, and the segments for negative flows ($\mathcal{S}^{-}_{m,l,t}$) span the maximum possible reverse flow, $\overline{\varphi^{cap}_{l}} + \overline{\bigtriangleup\varphi^{cap}_{l}} + \delta_{l}$. The loss coefficient (resistance over voltage squared) is the same in both directions.
 As with losses option 2, this segment-wise approximation of a quadratic loss function also permits 'phantom losses' to avoid cycling thermal units when discrete unit commitment decisions are modeled. In this case, the additional constraints below are also added to ensure that auxiliary segments variables do not exceed maximum value per segment and that they are filled in order; i.e., one segment cannot be non-zero unless prior segment is at its maximum value. Binary constraints deal with absolute value of power flow on each line. If the flow is positive, $\mathcal{S}^{+}_{0,l,t}$ must be zero; if flow is negative, $\mathcal{S}^{+}_{0,l,t}$ must be positive and takes on value of the full negative flow, forcing all $\mathcal{S}^{+}_{m,l,t}$ other segments ($m \geq 1$) to be zero. Conversely, if the flow is negative, $\mathcal{S}^{-}_{0,l,t}$ must be zero; if flow is positive, $\mathcal{S}^{-}_{0,l,t}$ must be positive and takes on value of the full positive flow, forcing all $\mathcal{S}^{-}_{m,l,t}$ other segments ($m \geq 1$) to be zero. Requiring segments to fill in sequential order and binary variables to ensure variables reflect the actual direction of power flows are both necessary to eliminate ``phantom losses'' from the solution. These constraints and binary decisions are ommited if the model is fully linear.
 ```math
 \begin{aligned}
@@ -97,6 +118,15 @@ function transmission!(EP::Model, inputs::Dict, setup::Dict)
     ## sets and indices for transmission losses
     TRANS_LOSS_SEGS = inputs["TRANS_LOSS_SEGS"] # Number of segments used in piecewise linear approximations quadratic loss functions - can only take values of TRANS_LOSS_SEGS =1, 2
     LOSS_LINES = inputs["LOSS_LINES"] # Lines for which loss coefficients apply (are non-zero);
+
+    ## Reverse-direction (End_Zone to Start_Zone) parameters. The reverse capacity is the forward
+    ## capacity plus a fixed offset, which is zero for lines with the same capacity in both directions.
+    trans_offset = get(inputs, "pTrans_Reverse_Offset", zeros(L))
+    ASYMMETRIC_LOSS_LINES = intersect(LOSS_LINES, get(inputs, "ASYMMETRIC_LINES", Int[]))
+    max_possible = inputs["pTrans_Max_Possible"]
+    max_possible_rev = get(inputs, "pTrans_Max_Possible_Reverse", max_possible)
+    # Offset times a variable, leaving out zero offsets so symmetric lines keep their original constraints
+    offset_term(l, var) = trans_offset[l] == 0 ? 0 : trans_offset[l] * var
 
     ### Variables ###
 
@@ -172,28 +202,43 @@ function transmission!(EP::Model, inputs::Dict, setup::Dict)
     ## Power flow and transmission (between zone) loss related constraints
 
     # Maximum power flows, power flow on each transmission line cannot exceed maximum capacity of the line at any hour "t"
+    # (forward capacity for positive flows, reverse capacity for negative flows)
     @constraints(EP,
         begin
             cMaxFlow_out[l = 1:L, t = 1:T], vFLOW[l, t] <= EP[:eAvail_Trans_Cap][l]
-            cMaxFlow_in[l = 1:L, t = 1:T], vFLOW[l, t] >= -EP[:eAvail_Trans_Cap][l]
+            cMaxFlow_in[l = 1:L, t = 1:T], vFLOW[l, t] >= -EP[:eAvail_Trans_Cap_Reverse][l]
         end)
 
     # Transmission loss related constraints - linear losses as a function of absolute value
     if TRANS_LOSS_SEGS == 1
+        pct_loss = inputs["pPercent_Loss"]
+        pct_loss_rev = get(inputs, "pPercent_Loss_Reverse", pct_loss)
         @constraints(EP,
             begin
-                # Losses are alpha times absolute values
+                # Losses are alpha times absolute values (with a separate alpha for each direction)
                 cTLoss[l in LOSS_LINES, t = 1:T],
                 vTLOSS[l, t] ==
-                inputs["pPercent_Loss"][l] * (vTAUX_POS[l, t] + vTAUX_NEG[l, t])
+                pct_loss[l] * vTAUX_POS[l, t] + pct_loss_rev[l] * vTAUX_NEG[l, t]
 
                 # Power flow is sum of positive and negative components
                 cTAuxSum[l in LOSS_LINES, t = 1:T],
                 vTAUX_POS[l, t] - vTAUX_NEG[l, t] == vFLOW[l, t]
 
-                # Sum of auxiliary flow variables in either direction cannot exceed maximum line flow capacity
+                # Sum of auxiliary flow variables in either direction cannot exceed maximum line
+                # flow capacity (the larger of the two directions)
                 cTAuxLimit[l in LOSS_LINES, t = 1:T],
-                vTAUX_POS[l, t] + vTAUX_NEG[l, t] <= EP[:eAvail_Trans_Cap][l]
+                vTAUX_POS[l, t] + vTAUX_NEG[l, t] <=
+                EP[:eAvail_Trans_Cap][l] + max(trans_offset[l], 0)
+            end)
+
+        # On lines with different capacities in each direction, each auxiliary flow is also
+        # limited by the capacity in its own direction
+        @constraints(EP,
+            begin
+                cTAuxLimitPos[l in ASYMMETRIC_LOSS_LINES, t = 1:T],
+                vTAUX_POS[l, t] <= EP[:eAvail_Trans_Cap][l]
+                cTAuxLimitNeg[l in ASYMMETRIC_LOSS_LINES, t = 1:T],
+                vTAUX_NEG[l, t] <= EP[:eAvail_Trans_Cap_Reverse][l]
             end)
 
         if UCommit == 1
@@ -203,9 +248,14 @@ function transmission!(EP::Model, inputs::Dict, setup::Dict)
                     cTAuxPosUB[l in LOSS_LINES, t = 1:T],
                     vTAUX_POS[l, t] <= vPROD_TRANSCAP_ON[l, t]
 
-                    # Either negative or positive flows are activated, not both
+                    # Either negative or positive flows are activated, not both.
+                    # The reverse capacity times the binary is vPROD_TRANSCAP_ON plus the offset
+                    # times the binary, so this stays linear for lines with different capacities
+                    # in each direction.
                     cTAuxNegUB[l in LOSS_LINES, t = 1:T],
-                    vTAUX_NEG[l, t] <= EP[:eAvail_Trans_Cap][l] - vPROD_TRANSCAP_ON[l, t]
+                    vTAUX_NEG[l, t] <=
+                    EP[:eAvail_Trans_Cap_Reverse][l] - vPROD_TRANSCAP_ON[l, t] -
+                    offset_term(l, vTAUX_POS_ON[l, t])
 
                     # McCormick representation of product of continuous and binary variable
                     # (in this case, of: vPROD_TRANSCAP_ON[l,t] = EP[:eAvail_Trans_Cap][l] * vTAUX_POS_ON[l,t])
@@ -231,6 +281,8 @@ function transmission!(EP::Model, inputs::Dict, setup::Dict)
     if (TRANS_LOSS_SEGS > 1)
         ## between zone transmission loss constraints
         # Losses are expressed as a piecewise approximation of a quadratic function of power flows across each line
+        # Segments for positive flows (vTAUX_POS) span the maximum possible forward flow; segments for
+        # negative flows (vTAUX_NEG) span the maximum possible reverse flow.
         # Eq 1: Total losses are function of loss coefficient times the sum of auxilary segment variables across all segments of piecewise approximation
         # (Includes both positive domain and negative domain segments)
         @constraint(EP,
@@ -238,10 +290,10 @@ function transmission!(EP::Model, inputs::Dict, setup::Dict)
             vTLOSS[l,
                 t]==
             (inputs["pTrans_Loss_Coef"][l] *
-             sum((2 * s - 1) * (inputs["pTrans_Max_Possible"][l] / TRANS_LOSS_SEGS) *
+             sum((2 * s - 1) * (max_possible[l] / TRANS_LOSS_SEGS) *
                  vTAUX_POS[l, s, t] for s in 1:TRANS_LOSS_SEGS)) +
             (inputs["pTrans_Loss_Coef"][l] *
-             sum((2 * s - 1) * (inputs["pTrans_Max_Possible"][l] / TRANS_LOSS_SEGS) *
+             sum((2 * s - 1) * (max_possible_rev[l] / TRANS_LOSS_SEGS) *
                  vTAUX_NEG[l, s, t] for s in 1:TRANS_LOSS_SEGS)))
         # Eq 2: Sum of auxilary segment variables (s >= 1) minus the "zero" segment (which allows values to go negative)
         # from both positive and negative domains must total the actual power flow across the line
@@ -260,10 +312,10 @@ function transmission!(EP::Model, inputs::Dict, setup::Dict)
                 begin
                     cTAuxMaxPos[l in LOSS_LINES, s = 1:TRANS_LOSS_SEGS, t = 1:T],
                     vTAUX_POS[l, s, t] <=
-                    (inputs["pTrans_Max_Possible"][l] / TRANS_LOSS_SEGS)
+                    (max_possible[l] / TRANS_LOSS_SEGS)
                     cTAuxMaxNeg[l in LOSS_LINES, s = 1:TRANS_LOSS_SEGS, t = 1:T],
                     vTAUX_NEG[l, s, t] <=
-                    (inputs["pTrans_Max_Possible"][l] / TRANS_LOSS_SEGS)
+                    (max_possible_rev[l] / TRANS_LOSS_SEGS)
                 end)
         else # Constraints that can be ommitted if problem is convex (i.e. if not using MILP unit commitment constraints)
             # Eqs 3-4: Ensure that auxilary segment variables do not exceed maximum value per segment and that they
@@ -273,19 +325,19 @@ function transmission!(EP::Model, inputs::Dict, setup::Dict)
                 begin
                     cTAuxOrderPos1[l in LOSS_LINES, s = 1:TRANS_LOSS_SEGS, t = 1:T],
                     vTAUX_POS[l, s, t] <=
-                    (inputs["pTrans_Max_Possible"][l] / TRANS_LOSS_SEGS) *
+                    (max_possible[l] / TRANS_LOSS_SEGS) *
                     vTAUX_POS_ON[l, s, t]
                     cTAuxOrderNeg1[l in LOSS_LINES, s = 1:TRANS_LOSS_SEGS, t = 1:T],
                     vTAUX_NEG[l, s, t] <=
-                    (inputs["pTrans_Max_Possible"][l] / TRANS_LOSS_SEGS) *
+                    (max_possible_rev[l] / TRANS_LOSS_SEGS) *
                     vTAUX_NEG_ON[l, s, t]
                     cTAuxOrderPos2[l in LOSS_LINES, s = 1:(TRANS_LOSS_SEGS - 1), t = 1:T],
                     vTAUX_POS[l, s, t] >=
-                    (inputs["pTrans_Max_Possible"][l] / TRANS_LOSS_SEGS) *
+                    (max_possible[l] / TRANS_LOSS_SEGS) *
                     vTAUX_POS_ON[l, s + 1, t]
                     cTAuxOrderNeg2[l in LOSS_LINES, s = 1:(TRANS_LOSS_SEGS - 1), t = 1:T],
                     vTAUX_NEG[l, s, t] >=
-                    (inputs["pTrans_Max_Possible"][l] / TRANS_LOSS_SEGS) *
+                    (max_possible_rev[l] / TRANS_LOSS_SEGS) *
                     vTAUX_NEG_ON[l, s + 1, t]
                 end)
 
@@ -293,16 +345,18 @@ function transmission!(EP::Model, inputs::Dict, setup::Dict)
             @constraints(EP,
                 begin
                     # If flow is positive, vTAUX_POS segment 0 must be zero; If flow is negative, vTAUX_POS segment 0 must be positive
-                    # (and takes on value of the full negative flow), forcing all vTAUX_POS other segments (s>=1) to be zero
+                    # (and takes on value of the full negative flow), forcing all vTAUX_POS other segments (s>=1) to be zero.
+                    # Segment 0 carries the reverse flow, so it is bounded by the maximum possible reverse flow.
                     cTAuxSegmentZeroPos[l in LOSS_LINES, t = 1:T],
                     vTAUX_POS[l, 0, t] <=
-                    inputs["pTrans_Max_Possible"][l] * (1 - vTAUX_POS_ON[l, 1, t])
+                    max_possible_rev[l] * (1 - vTAUX_POS_ON[l, 1, t])
 
                     # If flow is negative, vTAUX_NEG segment 0 must be zero; If flow is positive, vTAUX_NEG segment 0 must be positive
-                    # (and takes on value of the full positive flow), forcing all other vTAUX_NEG segments (s>=1) to be zero
+                    # (and takes on value of the full positive flow), forcing all other vTAUX_NEG segments (s>=1) to be zero.
+                    # Segment 0 carries the forward flow, so it is bounded by the maximum possible forward flow.
                     cTAuxSegmentZeroNeg[l in LOSS_LINES, t = 1:T],
                     vTAUX_NEG[l, 0, t] <=
-                    inputs["pTrans_Max_Possible"][l] * (1 - vTAUX_NEG_ON[l, 1, t])
+                    max_possible[l] * (1 - vTAUX_NEG_ON[l, 1, t])
                 end)
         end
     end # End if(TRANS_LOSS_SEGS > 0) block

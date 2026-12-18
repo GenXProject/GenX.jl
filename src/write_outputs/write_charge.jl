@@ -54,8 +54,9 @@ function write_charge(path::AbstractString, inputs::Dict, setup::Dict, EP::Model
 
     df = DataFrame(Resource = resources[charge_ids],
         Zone = zones[charge_ids])
-    df.AnnualSum = charge * weight
 
-    write_temporal_data(df, charge, path, setup, "charge")
+    write_timeseries(path, setup,
+        TimeSeriesOutput("charge", df, charge;
+            annual = charge * weight, total = true, reconstruct = true))
     return nothing
 end

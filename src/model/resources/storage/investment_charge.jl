@@ -92,16 +92,20 @@ function investment_charge!(EP::Model, inputs::Dict, setup::Dict)
 
     # Fixed costs for resource "y" = annuitized investment cost plus fixed O&M costs
     # If resource is not eligible for new charge capacity, fixed costs are only O&M costs
-    @expression(EP, eCFixCharge[y in STOR_ASYMMETRIC],
+    @expression(EP, eCInvCharge[y in STOR_ASYMMETRIC],
         if y in NEW_CAP_CHARGE # Resources eligible for new charge capacity
-            inv_cost_charge_per_mwyr(gen[y]) * vCAPCHARGE[y] +
-            fixed_om_cost_charge_per_mwyr(gen[y]) * eTotalCapCharge[y]
+            inv_cost_charge_per_mwyr(gen[y]) * vCAPCHARGE[y]
         else
-            fixed_om_cost_charge_per_mwyr(gen[y]) * eTotalCapCharge[y]
+            AffExpr(0.0)
         end)
+    @expression(EP, eCFomCharge[y in STOR_ASYMMETRIC],
+        fixed_om_cost_charge_per_mwyr(gen[y]) * eTotalCapCharge[y])
+    @expression(EP, eCFixCharge[y in STOR_ASYMMETRIC], eCInvCharge[y] + eCFomCharge[y])
 
     # Sum individual resource contributions to fixed costs to get total fixed costs
     @expression(EP, eTotalCFixCharge, sum(EP[:eCFixCharge][y] for y in STOR_ASYMMETRIC))
+    @expression(EP, eTotalCInvCharge, sum(EP[:eCInvCharge][y] for y in STOR_ASYMMETRIC))
+    @expression(EP, eTotalCFomCharge, sum(EP[:eCFomCharge][y] for y in STOR_ASYMMETRIC))
 
     # Add term to objective function expression
     if MultiStage == 1

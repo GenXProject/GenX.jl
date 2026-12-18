@@ -86,13 +86,32 @@ function test_costs_self_consistent(EP, inputs, setup)
     df = CSV.read(joinpath(dir, "costs.csv"), DataFrame)
     rm(dir, recursive = true, force = true)
 
-    total = df[df.Costs .== "cTotal", :Total][1]
-    rows = sum(df[(df.Costs .!= "cTotal") .& (df.Costs .!= "cGridConnection"), :Total])
+    # cGridConnection is a memo of part of cFix, and cInv and cFom split cFix,
+    # so none of them is a separate term of cTotal.
+    not_terms = ("Total cost", "Grid connection costs (memo)", "Investment costs", "Fixed O&M costs")
+    total = df[df.Costs .== "Total cost", :Total][1]
+    rows = sum(df[[c ∉ not_terms for c in df.Costs], :Total])
     @test total≈rows rtol=1e-10
+
+    # rows carry their names, not the internal codes (cTotal, cFix, ...)
+    @test !any(c -> occursin(r"^c[A-Z]", c), df.Costs)
+    @test df.Costs[1] == "Total cost"
+
+    # cInv and cFom add up to cFix, in total and in every zone
+    row(k) = df[findfirst(==(k), df.Costs), :]
+    for c in ["Total"; filter(n -> startswith(n, "Zone"), names(df))]
+        @test row("Investment costs")[c] + row("Fixed O&M costs")[c]≈row("Fixed costs")[c] rtol=1e-12 atol=1e-9
+    end
+    # and the investment part is the annualized investment the model built
+    scale2 = get(setup, "ParameterScale", 0) == 1 ? GenX.ModelScalingFactor^2 : 1.0
+    inv = value(EP[:eTotalCInv])
+    haskey(EP, :eTotalCInvEnergy) && (inv += value(EP[:eTotalCInvEnergy]))
+    haskey(EP, :eTotalCInvCharge) && (inv += value(EP[:eTotalCInvCharge]))
+    @test row("Investment costs").Total≈inv * scale2 rtol=1e-10 atol=1e-6
 
     zcols = filter(n -> startswith(n, "Zone"), names(df))
     for r in eachrow(df)
-        r.Costs == "cTotal" && continue
+        r.Costs == "Total cost" && continue
         vals = [r[c] for c in zcols]
         any(ismissing, vals) && continue
         @test sum(vals)≈r.Total rtol=1e-12 atol=1e-9

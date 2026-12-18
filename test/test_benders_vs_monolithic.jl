@@ -138,6 +138,15 @@ function run_objscale_test(optimizer; obj_scale::Real = 2, rtol::Float64 = OBJEC
         conv = CSV.read(joinpath(case_dir, "results_benders", "benders_convergence.csv"), DataFrame)
         ub, lb = conv[end, :UB], conv[end, :LB]
 
+        # cInv and cFom split cFix, in total and in every zone
+        costs = CSV.read(joinpath(case_dir, "results_benders", "planning_problem_costs.csv"),
+            DataFrame)
+        crow(k) = costs[findfirst(==(k), costs.Costs), :]
+        for c in ["Total"; filter(n -> startswith(n, "Zone"), names(costs))]
+            @test crow("Investment costs")[c] + crow("Fixed O&M costs")[c] ≈ crow("Fixed costs")[c] rtol = 1e-12
+        end
+        @test crow("Investment costs").Total > 0
+
         @test abs(ub - lb) / max(abs(ub), 1.0) ≤ rtol
 
         obj_known = KNOWN_OPTIMA[1]
@@ -427,6 +436,53 @@ end
                   min(setup[:ThetaLB], -obj_scale * (sales + purchases))
         end
     end
+end
+
+"""
+Check that `planning_problem_costs.csv` reports the same fixed costs as the monolithic
+`costs.csv` for test case 7, which has co-located VRE+storage resources. The Benders planning
+problem is evaluated at the monolithic optimum (its variables carry the same names), so the two
+files must agree exactly on `cFix`, `cInv` and `cFom`, in total and by zone. The planning file once
+left out the fixed costs of the co-located components.
+"""
+function run_planning_costs_test()
+    case_dir = joinpath(@__DIR__, "benders", "7_three_zones_w_colocated_VRE_storage")
+    setup, inputs = load_test_case(case_dir, 0)
+    # Named variables, so that the planning problem's can be looked up in this model
+    setup["EnableJuMPStringNames"] = 1
+    EP = redirect_stdout(devnull) do
+        GenX.generate_model(setup, inputs,
+            GenX.configure_solver(setup["settings_path"], HiGHS.Optimizer; solver_name = "highs"))
+    end
+    set_silent(EP)
+    optimize!(EP)
+    @test termination_status(EP) == MOI.OPTIMAL
+
+    bsetup, binputs, benders_inputs = build_benders(case_dir)
+    planning = benders_inputs["planning_problem"]
+    values = Dict{String, Float64}()
+    for v in all_variables(planning)
+        v_mono = variable_by_name(EP, name(v))
+        v_mono === nothing || (values[name(v)] = value(v_mono))
+    end
+    @test !isempty(values)
+    benders_results = (planning_sol = (values = values,),)
+
+    mktempdir() do dir
+        GenX.write_costs(dir, inputs, merge(GenX.default_settings(), setup), EP)
+        mono = CSV.read(joinpath(dir, "costs.csv"), DataFrame)
+        GenX.write_planning_problem_costs(dir, binputs, bsetup, benders_results, planning)
+        plan = CSV.read(joinpath(dir, "planning_problem_costs.csv"), DataFrame)
+        r(df, k) = df[findfirst(==(k), df.Costs), :]
+        for k in ("Fixed costs", "Investment costs", "Fixed O&M costs"),
+            c in ["Total"; filter(n -> startswith(n, "Zone"), names(mono))]
+            @test r(plan, k)[c] ≈ r(mono, k)[c] rtol = 1e-9
+        end
+    end
+end
+
+@testset "Benders planning costs match monolithic costs (co-located VRE+storage)" begin
+    run_planning_costs_test()
 end
 
 @testset "Benders objective scaling (ObjScale = 2)" begin

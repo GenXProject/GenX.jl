@@ -146,6 +146,7 @@ function run_ddp(outpath::AbstractString, models_d::Dict, setup::Dict, inputs_d:
     EPSILON = settings_d["ConvergenceTolerance"] # Tolerance
     @assert settings_d["Myopic"] == 0 "Myopic must be set to 0 for the DDP algorithm. Update your GenX settings."
 
+    validate_transmission_multistage(setup, inputs_d)
     start_cap_d, cap_track_d = configure_ddp_dicts(setup, inputs_d[1])
 
     times_a = [] # Array to store the total time of each iteration
