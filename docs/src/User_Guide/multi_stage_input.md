@@ -49,7 +49,7 @@ Instead of one set of input files, there is one directory of input files that ne
 
 |                           |                                                                       **Network.csv**                                                                      |
 |:---------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Line\_Max\_Flow\_Possible\_MW | The maximum transmission capacity of the line, as opposed to Line\_Max\_Reinforcement\_MW which now specifies the maximum expansion to the line in one stage. |
+| Line\_Max\_Flow\_Possible\_MW | The maximum total transmission capacity of the line across all stages, as opposed to Line\_Max\_Stage\_Reinforcement\_MW, which limits the expansion of the line within one stage. |
 | Capital\_Recovery\_Period   | The line-specific period in years over which initial capital costs must be recovered.                                                                |
 | WACC                      | *Optional, not used in discounting.* Line investment annuities are discounted at the general discount rate (the `DiscountRate` field of `multi_stage_settings.yml`). The column is accepted for backwards compatibility but does not affect results. |
 
