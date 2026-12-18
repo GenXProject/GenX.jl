@@ -7,8 +7,10 @@ angles ``\theta_{z,t}`` of each zone. This function supports both a fixed transm
 both active and discrete-build lines are present).
 
 **Line sets.** The lines ``\mathcal{L}`` are split into two disjoint sets:
-- ``\mathcal{B}`` (`DISCRETE_BUILD_LINES`) — candidate discrete lines, each with a binary build
-  decision ``x_l \in \{0,1\}`` (`vNEW_TRANS_LINES`).
+- ``\mathcal{B}`` (`DISCRETE_BUILD_LINES`) — candidate discrete lines, each in service or not,
+  ``x_l \in \{0,1\}`` (`eTransLineOnline`, see [`discrete_line_online!`](@ref)). In a single-stage
+  run ``x_l`` is the binary build decision (`vNEW_TRANS_LINES`); in a multi-stage run it is also 1
+  when an earlier stage built the line.
 - ``\mathcal{F}`` (`FIXED_LINES`) — every other line. These always satisfy the exact DC-OPF coupling
   and carry an always-on angle limit. When there is no integer expansion this is all of
   ``\mathcal{L}``.
@@ -177,10 +179,10 @@ function dcopf_transmission!(EP::Model, inputs::Dict, setup::Dict)
             begin
                 cANGLE_BUILD_ub[l in NEW_CORRIDOR_DISCRETE_LINES, t = 1:T],
                 sum(inputs["pNet_Map"][l, z] * vANGLE[z, t] for z in 1:Z) <=
-                inputs["Line_Angle_Limit"][l] + M_angle * (1 - EP[:vNEW_TRANS_LINES][l])
+                inputs["Line_Angle_Limit"][l] + M_angle * (1 - EP[:eTransLineOnline][l])
                 cANGLE_BUILD_lb[l in NEW_CORRIDOR_DISCRETE_LINES, t = 1:T],
                 sum(inputs["pNet_Map"][l, z] * vANGLE[z, t] for z in 1:Z) >=
-                -inputs["Line_Angle_Limit"][l] - M_angle * (1 - EP[:vNEW_TRANS_LINES][l])
+                -inputs["Line_Angle_Limit"][l] - M_angle * (1 - EP[:eTransLineOnline][l])
             end)
 
         if setup["Bilinear_DC_OPF"] == 1
@@ -188,7 +190,7 @@ function dcopf_transmission!(EP::Model, inputs::Dict, setup::Dict)
             @constraint(EP,
                 cPOWER_FLOW_BUILD[l in DISCRETE_BUILD_LINES, t = 1:T],
                     EP[:vFLOW][l,t] == inputs["pDC_OPF_coeff"][l] *
-                            sum(inputs["pNet_Map"][l, z] * vANGLE[z, t] for z in 1:Z) * EP[:vNEW_TRANS_LINES][l])
+                            sum(inputs["pNet_Map"][l, z] * vANGLE[z, t] for z in 1:Z) * EP[:eTransLineOnline][l])
 
             # Set limits on new lines; Line_Reinforcement_Cap_Size serves as a big M constraint
             # if line is not built, vFLOW must be zero
@@ -206,18 +208,18 @@ function dcopf_transmission!(EP::Model, inputs::Dict, setup::Dict)
             @constraint(EP,
                 cPOWER_FLOW_BUILD_FORWARD[l in DISCRETE_BUILD_LINES, t = 1:T],
                     EP[:vFLOW][l,t]-inputs["pDC_OPF_coeff"][l] *
-                            sum(inputs["pNet_Map"][l, z] * vANGLE[z, t] for z in 1:Z) <= BigM[l]*(1-EP[:vNEW_TRANS_LINES][l]))
+                            sum(inputs["pNet_Map"][l, z] * vANGLE[z, t] for z in 1:Z) <= BigM[l]*(1-EP[:eTransLineOnline][l]))
             @constraint(EP,
                 cPOWER_FLOW_BUILD_REVERSE[l in DISCRETE_BUILD_LINES, t = 1:T],
                     EP[:vFLOW][l,t]-inputs["pDC_OPF_coeff"][l] *
-                            sum(inputs["pNet_Map"][l, z] * vANGLE[z, t] for z in 1:Z) >= -BigM[l]*(1-EP[:vNEW_TRANS_LINES][l]))
+                            sum(inputs["pNet_Map"][l, z] * vANGLE[z, t] for z in 1:Z) >= -BigM[l]*(1-EP[:eTransLineOnline][l]))
 
             # Set limits on new lines; Line_Reinforcement_Cap_Size serves as a big M constraint
             # if line is not built, vFLOW must be zero
             @constraints(EP,
                 begin
-                    cMaxFlow_out_new[l in DISCRETE_BUILD_LINES, t = 1:T], EP[:vFLOW][l, t] <= EP[:vNEW_TRANS_LINES][l]*inputs["Line_Reinforcement_Cap_Size"][l]
-                    cMaxFlow_in_new[l in DISCRETE_BUILD_LINES, t = 1:T], EP[:vFLOW][l, t] >= -EP[:vNEW_TRANS_LINES][l]*inputs["Line_Reinforcement_Cap_Size"][l]
+                    cMaxFlow_out_new[l in DISCRETE_BUILD_LINES, t = 1:T], EP[:vFLOW][l, t] <= EP[:eTransLineOnline][l]*inputs["Line_Reinforcement_Cap_Size"][l]
+                    cMaxFlow_in_new[l in DISCRETE_BUILD_LINES, t = 1:T], EP[:vFLOW][l, t] >= -EP[:eTransLineOnline][l]*inputs["Line_Reinforcement_Cap_Size"][l]
                 end
             )
         end

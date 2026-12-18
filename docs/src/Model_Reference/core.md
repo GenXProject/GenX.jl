@@ -24,8 +24,9 @@ This section covers the three transmission modules, whose docstrings follow belo
 - `transmission!` — line flows, flow limits, and losses.
 - `investment_transmission!` — transmission expansion: continuous line reinforcement
   (`vNEW_TRANS_CAP`) and, when `DiscreteInvestments = 1`, discrete fixed-size new lines with binary
-  build decisions (`vNEW_TRANS_LINES`). `discrete_build_symmetry!` breaks the symmetry between
-  identical parallel candidate lines.
+  build decisions (`vNEW_TRANS_LINES`). `discrete_line_online!` tracks whether each candidate line is
+  in service, counting lines built in earlier stages of a multi-stage run, and
+  `discrete_build_symmetry!` breaks the symmetry between identical parallel candidate lines.
 - `dcopf_transmission!` — the linearized DC power-flow constraints relating line flows to zonal
   voltage phase angles, including the build-gated formulation applied to discrete candidate lines.
 

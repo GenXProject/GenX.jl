@@ -12,6 +12,10 @@ end
     include("test_load_resource_data.jl")
 end
 
+@testset "Network loading" begin
+    include("test_load_network_data.jl")
+end
+
 # Test GenX modules
 @testset verbose=true "GenX modules" begin
     @testset "Three zones" begin
@@ -60,6 +64,10 @@ end
 
     @testset "DCOPF Network Expansion" begin
         include("test_DCOPF_expansion.jl")
+    end
+
+    @testset "Multi Stage discrete transmission" begin
+        include("test_multistage_discrete_transmission.jl")
     end
 
     @testset "Asymmetric transmission" begin

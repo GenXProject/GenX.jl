@@ -8,6 +8,11 @@ function load_network_data!(setup::Dict, path::AbstractString, inputs_nw::Dict)
 
     filename = "Network.csv"
     network_var = load_dataframe(joinpath(path, filename))
+    # Line_Max_Reinforcement_MW is the deprecated name of Line_Max_Stage_Reinforcement_MW.
+    # The column is read only when NetworkExpansion = 1.
+    rename_deprecated_column!(network_var, filename,
+        :Line_Max_Stage_Reinforcement_MW, :Line_Max_Reinforcement_MW;
+        required = setup["NetworkExpansion"] == 1)
 
     setup["NetworkExpansion"] == 1 && warn_one_way_expandable_lines(network_var)
 
@@ -15,12 +20,28 @@ function load_network_data!(setup::Dict, path::AbstractString, inputs_nw::Dict)
     # discrete new line becomes its own row (with its own flow variable downstream). Everything
     # below derives per-line inputs positionally from network_var, so this expansion propagates
     # to the whole model with no further changes required here.
-    if setup["DiscreteInvestments"] == 1 && "Discrete_Build" in names(network_var) && any(skipmissing(network_var.Discrete_Build) .== 1)
+    # With NetworkExpansion = 0 nothing can be built, so Discrete_Build is ignored and each
+    # corridor stays one fixed row. Splitting it would add 0 MW rows that nothing marks as
+    # buildable; under DC-OPF those pin the corridor's angle difference to zero.
+    has_discrete_lines = setup["DiscreteInvestments"] == 1 &&
+                         "Discrete_Build" in names(network_var) &&
+                         any(skipmissing(network_var.Discrete_Build) .== 1)
+    if setup["NetworkExpansion"] == 1 && has_discrete_lines
+        multi_stage = setup["MultiStage"] == 1
+        # Each discrete-build corridor's per-stage reinforcement limit, read before the split
+        # overwrites the column. In a multi-stage run the split rows of a corridor are its candidate
+        # lines for every stage, so this limit is imposed on the corridor's builds in each stage.
+        line_rows = findall(!ismissing, network_var[!, :Network_Lines])
+        stage_reinforcement = [coalesce(network_var[r, :Line_Max_Stage_Reinforcement_MW], 0)
+                               for r in line_rows]
+        inputs_nw["pMax_Corridor_Stage_Reinforcement"] = max.(0.0, Float64.(stage_reinforcement)) /
+                                                         scale_factor # convert to GW
         # LINE_MAP_ORIGINAL maps each expanded line index => the original CSV line index, so that
         # per-line results (e.g. flows) can be summed back to the user-provided corridors.
         # DISCRETE_BUILD_LINE_GROUPS lists the discrete new-line indices for each corridor with more
         # than one new line, for build-order (symmetry-breaking) constraints.
-        network_var, inputs_nw["LINE_MAP_ORIGINAL"], inputs_nw["DISCRETE_BUILD_LINE_GROUPS"] = expand_discrete_build_lines(network_var)
+        network_var, inputs_nw["LINE_MAP_ORIGINAL"], inputs_nw["DISCRETE_BUILD_LINE_GROUPS"] = expand_discrete_build_lines(
+            network_var; multi_stage)
     end
 
     as_vector(col::Symbol) = collect(skipmissing(network_var[!, col]))
@@ -129,10 +150,11 @@ function load_network_data!(setup::Dict, path::AbstractString, inputs_nw::Dict)
         # Read between zone network reinforcement costs per peak MW of capacity added
         inputs_nw["pC_Line_Reinforcement"] = to_floats(:Line_Reinforcement_Cost_per_MWyr) /
                                              scale_factor # convert to million $/GW/yr with objective function in millions
-        # Maximum reinforcement allowed in MW
+        # Maximum reinforcement allowed in MW within one stage (the only stage in a
+        # single-stage run). In multi-stage runs, Line_Max_Flow_Possible_MW caps the total.
         #NOTE: values <0 indicate no expansion possible
         inputs_nw["pMax_Line_Reinforcement"] = map(x -> max(0, x),
-            to_floats(:Line_Max_Reinforcement_MW)) / scale_factor # convert to GW
+            to_floats(:Line_Max_Stage_Reinforcement_MW)) / scale_factor # convert to GW
         inputs_nw["pTrans_Max_Possible"] += inputs_nw["pMax_Line_Reinforcement"]
     end
     # Maximum possible flow in the reverse direction (expansion is the same in both directions)
@@ -219,7 +241,7 @@ function load_network_data!(setup::Dict, path::AbstractString, inputs_nw::Dict)
         # a negative value - including the residual rows of a from-zero discrete-build corridor - are
         # genuinely excluded (pMax_Line_Reinforcement clamps negatives to 0, which would include them).
         inputs_nw["EXPANSION_LINES"] = setdiff(
-            findall(to_floats(:Line_Max_Reinforcement_MW) .>= 0),
+            findall(to_floats(:Line_Max_Stage_Reinforcement_MW) .>= 0),
             inputs_nw["DISCRETE_BUILD_LINES"])
     end
 
@@ -251,24 +273,24 @@ Warn about lines that have capacity in only one direction but can be expanded.
 
 Expansion adds the same capacity in both directions, so building on a one-way line (for example
 `Line_Max_Flow_Reverse_MW = 0`) also allows flow in the direction that had none. A line counts as
-expandable when `Line_Max_Reinforcement_MW` is positive, which covers both continuous and discrete
+expandable when `Line_Max_Stage_Reinforcement_MW` is positive, which covers both continuous and discrete
 builds.
 """
 function warn_one_way_expandable_lines(network_var::DataFrame)
     :Line_Max_Flow_Reverse_MW in propertynames(network_var) || return nothing
-    :Line_Max_Reinforcement_MW in propertynames(network_var) || return nothing
+    :Line_Max_Stage_Reinforcement_MW in propertynames(network_var) || return nothing
     line_rows = findall(!ismissing, network_var[!, :Network_Lines])
     fwd = Float64.(network_var[line_rows, :Line_Max_Flow_MW])
     rev = optional_line_floats(network_var, :Line_Max_Flow_Reverse_MW, fwd)
     reinf = [ismissing(x) ? 0.0 : Float64(x)
-             for x in network_var[line_rows, :Line_Max_Reinforcement_MW]]
+             for x in network_var[line_rows, :Line_Max_Stage_Reinforcement_MW]]
     one_way = findall(l -> ((fwd[l] == 0) != (rev[l] == 0)) && reinf[l] > 0,
         eachindex(fwd))
     if !isempty(one_way)
         @warn "Network.csv lines $(one_way) have capacity in only one direction but can be " *
               "expanded. Expansion adds the same capacity in both directions, so any capacity " *
               "built on these lines also allows flow in the direction that has none today. To " *
-              "keep a line one-way, set its Line_Max_Reinforcement_MW to 0 or less."
+              "keep a line one-way, set its Line_Max_Stage_Reinforcement_MW to 0 or less."
     end
     return nothing
 end
@@ -286,7 +308,7 @@ function given_line_values(network_var::DataFrame, col::Symbol)
 end
 
 @doc raw"""
-    expand_discrete_build_lines(network_var::DataFrame)
+    expand_discrete_build_lines(network_var::DataFrame; multi_stage::Bool = false)
 
 Rebuild the transmission network dataframe so that discrete new lines each become their own row.
 
@@ -302,15 +324,23 @@ Returns a tuple `(df, line_map, line_groups)`:
     build-order constraint on identical parallel lines to remove degenerate (symmetric) solutions.
 
 For every line with `Discrete_Build == 1`, the number of discrete new lines is
-`floor(Line_Max_Reinforcement_MW / New_Line_Cap_Size_MW)`, treating `Line_Max_Reinforcement_MW` as
-the *additional* capacity allowed on top of the existing `Line_Max_Flow_MW`. Each new line is a
-copy of the original line's row except:
+`floor(Line_Max_Stage_Reinforcement_MW / New_Line_Cap_Size_MW)`, treating `Line_Max_Stage_Reinforcement_MW` as
+the *additional* capacity allowed on top of the existing `Line_Max_Flow_MW`.
+
+In a multi-stage run (`multi_stage = true`) the new lines are instead the candidates of every stage:
+a line built in one stage is existing capacity in the next, where it cannot be built again. Their
+number is then `floor((Line_Max_Flow_Possible_MW - Line_Max_Flow_MW) / New_Line_Cap_Size_MW)`, the
+most that can ever be built on the corridor, and the per-stage limit
+`Line_Max_Stage_Reinforcement_MW` is imposed on the corridor's builds in each stage by
+[`investment_transmission!`](@ref).
+
+Each new line is a copy of the original line's row except:
   - `Line_Max_Flow_MW` is set to 0 (no pre-existing capacity),
-  - `Line_Max_Reinforcement_MW` is set to `New_Line_Cap_Size_MW` (its own discrete size),
+  - `Line_Max_Stage_Reinforcement_MW` is set to `New_Line_Cap_Size_MW` (its own discrete size),
   - `Discrete_Build` stays 1 (marking it as a discrete buildable line).
 
 The residual "existing" line row keeps its `Line_Max_Flow_MW`, has `Discrete_Build` reset to 0, and
-has `Line_Max_Reinforcement_MW` set negative so it is excluded from continuous expansion (all new
+has `Line_Max_Stage_Reinforcement_MW` set negative so it is excluded from continuous expansion (all new
 capacity comes from the discrete lines instead).
 
 A discrete-build corridor with **no existing capacity** (`Line_Max_Flow_MW` is 0, and so is
@@ -326,7 +356,7 @@ The dataframe mixes zone-indexed columns (the leading label column and `Network_
 with line-indexed columns (length L); only the line rows are expanded, leaving each zone column's
 `skipmissing` sequence unchanged.
 """
-function expand_discrete_build_lines(network_var::DataFrame)
+function expand_discrete_build_lines(network_var::DataFrame; multi_stage::Bool = false)
     cols = names(network_var)
 
     # Line-indexed rows are those with a non-missing Network_Lines entry.
@@ -341,7 +371,13 @@ function expand_discrete_build_lines(network_var::DataFrame)
     # Per-line values (indexed 1:L_orig) for the columns that drive the split.
     lineval(col) = [network_var[r, col] for r in line_rows]
     ib_vals = lineval(:Discrete_Build)
-    reinf_vals = lineval(:Line_Max_Reinforcement_MW)
+    reinf_vals = lineval(:Line_Max_Stage_Reinforcement_MW)
+    if multi_stage
+        "Line_Max_Flow_Possible_MW" in cols ||
+            error("Network.csv is missing the Line_Max_Flow_Possible_MW column, which is " *
+                  "required in multi-stage runs.")
+        possible_vals = lineval(:Line_Max_Flow_Possible_MW)
+    end
     flow_vals = lineval(:Line_Max_Flow_MW)
     rev_flow_vals = :Line_Max_Flow_Reverse_MW in propertynames(network_var) ?
                     lineval(:Line_Max_Flow_Reverse_MW) : fill(missing, L_orig)
@@ -365,13 +401,17 @@ function expand_discrete_build_lines(network_var::DataFrame)
                 error("Network line $(p) has Discrete_Build = 1 but a missing or non-positive " *
                       "New_Line_Cap_Size_MW. A positive discrete line size is required.")
             end
-            # Line_Max_Reinforcement_MW is the additional capacity allowed on top of the existing
+            # Line_Max_Stage_Reinforcement_MW is the additional capacity allowed on top of the existing
             # Line_Max_Flow_MW, so the number of discrete new lines is that amount divided by the
-            # size.
-            additional_mw = reinf_vals[p]
+            # size. In a multi-stage run the new lines serve every stage, so their number is set by
+            # the most that can be added over all stages, Line_Max_Flow_Possible_MW minus the
+            # existing capacity.
+            additional_mw = multi_stage ?
+                            coalesce(possible_vals[p], 0) - coalesce(flow_vals[p], 0) :
+                            reinf_vals[p]
             n_new = additional_mw <= 0 ? 0 : floor(Int, additional_mw / sz)
             if n_new > 0 && !isapprox(n_new * sz, additional_mw)
-                @warn "Network line $(p): additional reinforcement ($(additional_mw) MW) is not " *
+                @warn "Network line $(p): additional capacity ($(additional_mw) MW) is not " *
                       "an integer multiple of New_Line_Cap_Size_MW ($(sz) MW); building " *
                       "$(n_new) discrete line(s) totaling $(n_new * sz) MW."
             end
@@ -414,13 +454,13 @@ function expand_discrete_build_lines(network_var::DataFrame)
         if role == :new
             new_line_data["Line_Max_Flow_MW"][i] = 0
             has_reverse && (new_line_data["Line_Max_Flow_Reverse_MW"][i] = 0)
-            new_line_data["Line_Max_Reinforcement_MW"][i] = size_vals[p]
+            new_line_data["Line_Max_Stage_Reinforcement_MW"][i] = size_vals[p]
             new_line_data["Discrete_Build"][i] = 1
         elseif is_discrete_build(p) # residual existing line of an discrete-build corridor
             new_line_data["Discrete_Build"][i] = 0
             # Disable continuous expansion on the existing line; all new capacity now comes from
             # the discrete lines (excluded from EXPANSION_LINES since reinforcement < 0).
-            new_line_data["Line_Max_Reinforcement_MW"][i] = -1
+            new_line_data["Line_Max_Stage_Reinforcement_MW"][i] = -1
         end
     end
     # Renumber Network_Lines sequentially so the values stay 1..new_L.
