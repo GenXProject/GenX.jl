@@ -44,6 +44,7 @@ results for a three-zone case against a stored reference.
 
 - Benders decomposition for myopic multi-stage runs: `Benders: 1` now works with `MultiStage: 1` and `Myopic: 1`, solving each stage as a single-stage Benders problem that starts from the capacities the previous stage reported. Results go to `results_benders`, with the same `costs.csv`, `costs_undiscounted.csv` and multi-stage summary files as a monolithic run. Previously that combination stopped with an error while the model was being built. The staged DC-OPF passes now raise an error in multi-stage runs. See the User Guide section on Benders with multi-stage planning. Example 6 gains a `Run_benders.jl`, which runs without its CO2 cap.
 - Benders decomposition for perfect-foresight multi-stage runs: with `MultiStage: 1`, `Myopic: 0` and `Benders: 1`, one Benders run solves all stages together, in place of dual dynamic programming. The planning problem holds every stage's investment decisions, tied together by the same links dual dynamic programming enforces between stages, and there is one subproblem per representative period of every stage, its costs discounted to present value. With markets, each subproblem's lower bound for market sales is discounted the same way. Results are written per stage to `results_benders`, as for myopic runs.
+- Time domain reduction records SHA-256 hashes of the inputs it reads (`time_domain_reduction_settings.yml` and the time series in the system folder) in `tdr_input_hashes.yml` in the `TimeDomainReductionFolder`. Existing time domain reduced files are reused only if the inputs are unchanged, in every stage of a multi-stage case; otherwise time domain reduction is performed again, so the folder no longer needs to be deleted by hand after changing the inputs. Folders created by an earlier version of GenX have no hashes and are clustered again once (#889, #894).
 
 ### Changed
 - **Breaking (output):** the `Transmission_NetExport` row of `power_balance.csv` is renamed `Transmission_NetImport`, in monolithic and Benders runs. The values are unchanged: the row has always reported net imports into the zone (positive when the zone imports), so the old name had the sign backwards. Scripts that read this row by name need the new name (#853).
@@ -109,7 +110,6 @@ Julia's `devnull`.
 ### Fixed
 
 - Got rid of brodcast operator in `src/write_outputs/capacity_reserve_margin/write_virtual_discharge.jl` for preventing error with Julia 1.6 (#885)
-- Hash-based validation of Time Domain Reduction (TDR) input files to automatically detect changes. GenX now stores SHA256 hashes of time series input files (`Demand_data.csv`, `Generators_variability.csv`, `Fuels_data.csv`) and TDR settings in `tdr_input_hashes.yml`. When TDR results exist, GenX compares stored hashes with current files and automatically re-runs TDR if any changes are detected, eliminating the need to manually delete the TDR_Results folder (#844).
 
 ## [0.4.5] - 2025-07-07
 

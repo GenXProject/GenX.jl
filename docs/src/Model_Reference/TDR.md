@@ -2,7 +2,7 @@
 
 ```@autodocs
 Modules = [GenX]
-Pages = ["time_domain_reduction.jl"]
+Pages = ["time_domain_reduction.jl", "tdr_hash_utils.jl"]
 Order = [:type, :function]
 ```
 

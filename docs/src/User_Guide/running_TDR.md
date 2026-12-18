@@ -10,7 +10,7 @@ It's also possible for GenX perform clustering separately from the optimization 
 
 Set `TimeDomainReduction: 1 `in the GenX settings for the case.
 
-When the case is run (but before the optimization model is built), reduced time series data will be output to a folder within the case, (typically) `TDR_results`. Note that if the data already exists in that folder, it will not be overwritten. If a user wants to change the time domain reduction settings and try again, the folder should be deleted before the case is run.
+When the case is run (but before the optimization model is built), reduced time series data will be output to a folder within the case, (typically) `TDR_results`. If the data already exists in that folder, it is reused, unless the time series inputs or `time_domain_reduction_settings.yml` have changed since it was created: then time domain reduction is performed again and the folder is overwritten. See [Detecting changes to the inputs](@ref) for the files that are checked.
 
 The clustering is done according to the settings in `time_domain_reduction.yml`. These are described in the Inputs section of data_documentation.
 

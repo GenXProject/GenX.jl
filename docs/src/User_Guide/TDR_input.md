@@ -26,22 +26,13 @@ It's also possible for GenX perform clustering separately from the optimization 
 |ClusterFuelPrices| Either 1 or 0, whether or not to use the fuel price time series in `Fuels_data.csv` in the clustering process. If 'no', this function will still write `Fuels_data.csv` in the TimeDomainReductionFolder with reshaped fuel prices based on the number and size of the representative periods but will not use the fuel price time series for selection of representative periods.|
 |ClusterMarketPrices| Default = 0. Only used if `Markets = 1` in `genx_settings.yml`. Either 1 or 0, whether or not to use the market buy and sell price time series of the market zones in `Market_price.csv` in the clustering process. In both cases, `Market_price.csv` and `Market_emissions.csv` are written to the TimeDomainReductionFolder using the original market time series of each representative period.|
 
-## Input File Hash Verification
+## Detecting changes to the inputs
 
-GenX automatically tracks changes to time-series input files and TDR settings to ensure that clustered data remains valid. When time-domain reduction is performed, GenX computes SHA256 hashes of the following files and stores them in `tdr_input_hashes.yml` within the TDR results folder:
+When GenX performs time domain reduction, it records a SHA-256 hash of each input the clustering reads in `tdr_input_hashes.yml`, in the `TimeDomainReductionFolder`:
 
-- `Demand_data.csv` (or `Load_data.csv`)
-- `Generators_variability.csv`
-- `Fuels_data.csv`
 - `time_domain_reduction_settings.yml`
+- the time series in the system folder: `Demand_data.csv` (or `Load_data.csv`), `Generators_variability.csv` and `Fuels_data.csv`, and, if present, `Vre_and_stor_solar_variability.csv`, `Vre_and_stor_wind_variability.csv`, `Hourly_matching_requirement.csv`, `Market_price.csv` and `Market_emissions.csv`
 
-On subsequent runs, GenX checks these hashes against the current input files. If any file has changed, GenX will automatically re-run the time-domain reduction to ensure the clustered data reflects the updated inputs. This prevents users from accidentally using stale clustered data when input files or TDR settings have been modified.
+When the case is run again, GenX reuses the time domain reduced files only if every input still has the hash recorded for it. If an input was changed, added or removed, or if the folder has no `tdr_input_hashes.yml` (for example because it was created by an earlier version of GenX), GenX prints the reason and performs time domain reduction again, overwriting the files in the folder. In a multi-stage case, the inputs of every stage are checked, and a change to any stage clusters the time series again.
 
-**Behavior:**
-- If the TDR results folder doesn't exist, GenX performs time-domain reduction
-- If the TDR results folder exists but the hash file is missing, GenX performs time-domain reduction
-- If the TDR results folder and hash file exist, GenX compares stored hashes with current input files:
-  - If hashes match, GenX uses the existing clustered data
-  - If any hash differs, GenX prints a message and re-runs time-domain reduction
-
-This feature is automatic and requires no user configuration. To force a re-run of time-domain reduction, simply delete the TDR results folder as before.
+Other inputs, such as the resource files and `genx_settings.yml`, are not checked. If you change a setting that changes which reduced files are needed, such as enabling `HourlyMatchingRequirement` or `Markets`, delete the `TimeDomainReductionFolder` before running the case. Deleting the folder also forces time domain reduction to run again.
