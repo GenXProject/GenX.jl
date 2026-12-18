@@ -29,7 +29,9 @@ problem `EP_cur` to the end-of-stage capacity of stage ``t-1``.
 `start_cap_d` maps each total-capacity expression to its existing-capacity constraint
 (`configure_ddp_dicts`). The end-of-stage capacity is the expression `EP_prev[e][y]` evaluated at
 `planning_sol_prev`, the planning solution that Benders reported for stage ``t-1`` (its best upper
-bound), not at the last solve of the `EP_prev` model, which can be a different point.
+bound), not at the last solve of the `EP_prev` model, which can be a different point. A discrete
+candidate line's capacity is rounded to a whole number of lines
+([`carried_over_line_capacity`](@ref)).
 """
 function carry_over_capacity_benders!(EP_cur::Model, EP_prev::Model, planning_sol_prev::NamedTuple,
 		start_cap_d::Dict, inputs_cur::Dict)
@@ -38,7 +40,11 @@ function carry_over_capacity_benders!(EP_cur::Model, EP_prev::Model, planning_so
 	for (e, c) in start_cap_d
 		for y in keys(EP_cur[c])
 			if is_stage_linked(c, y, linked_resources)
-				set_normalized_rhs(EP_cur[c][y], value_at_solution(planning_sol_prev, EP_prev[e][y]))
+				capacity = value_at_solution(planning_sol_prev, EP_prev[e][y])
+				if c == :cExistingTransCap
+					capacity = carried_over_line_capacity(inputs_cur, y[1], capacity)
+				end
+				set_normalized_rhs(EP_cur[c][y], capacity)
 			end
 		end
 	end

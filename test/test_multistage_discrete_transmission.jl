@@ -218,6 +218,32 @@ end
             flow = value.(EP2[:vFLOW][l, :])
             @test maximum(abs.(flow .- inputs[2]["pDC_OPF_coeff"][l] .* angle)) <= 1e-4
         end
+
+        # A MIP solver returns a built line's binary only to within its integrality tolerance. The
+        # capacity carried into stage 2 is rounded to whole lines, so stage 2 solves the same with
+        # stage-1 builds slightly off 1: slightly above made the DC-OPF constraints of the line
+        # contradict each other, slightly below let the build order block the corridor's next line.
+        size = LINE_SIZE / (setup["ParameterScale"] == 1 ? GenX.ModelScalingFactor : 1)
+        @test GenX.carried_over_line_capacity(inputs[2], DISCRETE[1], size * (1 + 1e-9)) == size
+        @test GenX.carried_over_line_capacity(inputs[2], DISCRETE[1], size * (1 - 1e-6)) == size
+        @test GenX.carried_over_line_capacity(inputs[2], DISCRETE[1], 1e-7) == 0
+        fixed_line = first(setdiff(1:inputs[2]["L"], DISCRETE))
+        @test GenX.carried_over_line_capacity(inputs[2], fixed_line, 123.4567) == 123.4567
+        obj2 = objective_value(EP2)
+        built1 = [l for l in DISCRETE if online1(l) > 0.5]
+        @test !isempty(built1)
+        for δ in (1e-9, -1e-6)
+            for l in built1
+                set_normalized_rhs(EP2[:cExistingTransCap][l],
+                    GenX.carried_over_line_capacity(inputs[2], l,
+                        value(EP1[:eAvail_Trans_Cap][l]) * (1 + δ)))
+            end
+            redirect_stdout(devnull) do
+                optimize!(EP2)
+            end
+            @test termination_status(EP2) == MOI.OPTIMAL
+            @test objective_value(EP2) ≈ obj2 rtol=1e-6
+        end
     end
 end
 

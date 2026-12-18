@@ -322,6 +322,28 @@ function run_ddp(outpath::AbstractString, models_d::Dict, setup::Dict, inputs_d:
 end
 
 @doc raw"""
+	carried_over_line_capacity(inputs::Dict, l::Int, capacity::Real)
+
+The capacity of line `l` to carry into the next stage, given its end-of-stage `capacity` as solved.
+
+A discrete candidate line (`DISCRETE_BUILD_LINES`) is either built or not, so its capacity is
+rounded to a whole number of lines of its size. A MIP solver returns a binary build decision only
+to within its integrality tolerance, and the next stage takes the line's existing capacity divided
+by its size as whether it is in service ([`discrete_line_online!`](@ref)). Slightly more than one
+line would make the DC-OPF constraints of a built line contradict each other, and slightly less
+would let the build order block the corridor's next line. Other lines are returned as solved.
+`inputs` are those of either stage: every stage has the same candidate lines
+([`validate_discrete_lines_multistage`](@ref)).
+"""
+function carried_over_line_capacity(inputs::Dict, l::Int, capacity::Real)
+    if l in get(inputs, "DISCRETE_BUILD_LINES", Int[])
+        size = inputs["Line_Reinforcement_Cap_Size"][l]
+        return round(capacity / size) * size
+    end
+    return capacity
+end
+
+@doc raw"""
 	fix_initial_investments(EP_prev::Model, EP_cur::Model, start_cap_d::Dict)
 
 This function sets the right hand side values of the existing capacity linking constraints in the current stage $p$ to the realized values of the total available end capacity linking variable expressions from the previous stage $p-1$ as part of the forward pass.
@@ -346,7 +368,8 @@ function fix_initial_investments(EP_prev::Model,
         for y in keys(EP_cur[c])
             # Set the right hand side value of the linking initial capacity constraint in the current stage to the value of the available capacity variable solved for in the previous stages
             if c == :cExistingTransCap
-                set_normalized_rhs(EP_cur[c][y], value(EP_prev[e][y]))
+                set_normalized_rhs(EP_cur[c][y],
+                    carried_over_line_capacity(inputs_d, y[1], value(EP_prev[e][y])))
             else
                 if y[1] in ALL_CAP # extract resource integer index value from key
                     set_normalized_rhs(EP_cur[c][y], value(EP_prev[e][y]))
