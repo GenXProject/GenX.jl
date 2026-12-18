@@ -515,8 +515,21 @@ function get_demand_multipliers(ClusterOutputData,
             weighted_cluster_zone_sums[demandcol] += (W[m] / (TimestepsPerRepPeriod)) *
                                                      cluster_zone_sums[m][demandcol]
         end
-        demand_mults[demandcol] = zone_sums[demandcol] /
-                                  weighted_cluster_zone_sums[demandcol]
+        if iszero(weighted_cluster_zone_sums[demandcol])
+            # None of the representative periods has any demand in this zone, so no
+            # multiplier can restore the original total; dividing would give Inf, and
+            # Inf * 0 would turn every hour of the zone's demand into NaN.
+            # (A zone whose demand is zero in every hour never reaches this point:
+            # it is a constant column and is excluded by the caller.)
+            @warn "None of the representative periods has any demand in $demandcol, " *
+                  "so its total demand of $(zone_sums[demandcol]) MWh cannot be scaled " *
+                  "back up and will be zero in the reduced time series. Increase " *
+                  "MinPeriods or use extreme periods to keep this demand."
+            demand_mults[demandcol] = 0.0
+        else
+            demand_mults[demandcol] = zone_sums[demandcol] /
+                                      weighted_cluster_zone_sums[demandcol]
+        end
         if v
             println(demandcol,
                 ": ",
@@ -1211,11 +1224,13 @@ function cluster_inputs(inpath,
     # Get zone-wise demand multipliers for later scaling in order for weighted-representative-total-zonal demand to equal original total-zonal demand
     #  (Only if we don't have demand-related extreme periods because we don't want to change peak demand periods)
     if !DemandExtremePeriod
+        # Constant demand columns (e.g., a zone with zero demand in every hour) were
+        # removed from InputData before clustering and are added back unscaled below.
         demand_mults = get_demand_multipliers(ClusterOutputData,
             InputData,
             M,
             W,
-            DemandCols,
+            setdiff(DemandCols, ConstCol_Syms),
             TimestepsPerRepPeriod,
             NewColNames,
             NClusters,
