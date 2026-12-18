@@ -8,10 +8,8 @@ include("utilities.jl")
     include("expression_manipulation_test.jl")
 end
 
-if VERSION ≥ v"1.7"
-    @testset "Resource loading" begin
-        include("test_load_resource_data.jl")
-    end
+@testset "Resource loading" begin
+    include("test_load_resource_data.jl")
 end
 
 # Test GenX modules
@@ -22,6 +20,10 @@ end
 
     @testset "TDR" begin
         include("test_time_domain_reduction.jl")
+    end
+
+    @testset "Markets" begin
+        include("test_markets.jl")
     end
 
     @testset "TDR Hash Verification" begin
@@ -40,6 +42,10 @@ end
         include("test_electrolyzer.jl")
     end
 
+    @testset "Method of Morris" begin
+        include("test_methodofmorris.jl")
+    end
+
     @testset "Fusion" begin
         include("test_fusion.jl")
     end
@@ -48,8 +54,20 @@ end
         include("test_multistage.jl")
     end
 
+    @testset "Multi Stage analytical" begin
+        include("test_multistage_analytical.jl")
+    end
+
     @testset "DCOPF" begin
         include("test_DCOPF.jl")
+    end
+
+    @testset "DCOPF Network Expansion" begin
+        include("test_DCOPF_expansion.jl")
+    end
+
+    @testset "Asymmetric transmission" begin
+        include("test_asymmetric_transmission.jl")
     end
 
     @testset "Multi Fuels" begin
@@ -63,6 +81,11 @@ end
     @testset "Retrofit" begin
         include("test_retrofit.jl")
     end
+end
+
+@testset "Benders decomposition" begin
+    include("test_benders_vs_monolithic.jl")
+    include("test_multistage_benders.jl")
 end
 
 # Test writing outputs

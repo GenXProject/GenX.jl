@@ -1,5 +1,5 @@
 function write_simple_csv(filename::AbstractString, df::DataFrame)
-    CSV.write(filename, df)
+    write_table(dirname(filename), splitext(basename(filename))[1], df)
 end
 
 function write_simple_csv(filename::AbstractString, header::Vector, matrix)
@@ -41,6 +41,5 @@ end
 
 function write_maintenance(path::AbstractString, inputs::Dict, setup::Dict, EP::Model)
     set, data = prepare_maintenance_downvars_matrix(EP, inputs)
-    df = _create_annualsum_df(inputs, set, data)
-    write_temporal_data(df, data, path, setup, "maint_down")
+    write_timeseries(path, setup, resource_timeseries("maint_down", inputs, set, data))
 end

@@ -12,20 +12,9 @@ function write_price(path::AbstractString, inputs::Dict, setup::Dict, EP::Model)
     dfPrice = DataFrame(Zone = 1:Z) # The unit is $/MWh
     # Dividing dual variable for each hour with corresponding hourly weight to retrieve marginal cost of generation
     price = locational_marginal_price(EP, inputs, setup)
-    dfPrice = hcat(dfPrice, DataFrame(transpose(price), :auto))
 
-    auxNew_Names = [Symbol("Zone"); [Symbol("t$t") for t in 1:T]]
-    rename!(dfPrice, auxNew_Names)
-
-    ## Linear configuration final output
-    CSV.write(joinpath(path, "prices.csv"),
-        dftranspose(dfPrice, false),
-        writeheader = false)
-
-    if setup["OutputFullTimeSeries"] == 1 && setup["TimeDomainReduction"] == 1
-        write_full_time_series_reconstruction(path, setup, dfPrice, "prices")
-        @info("Writing Full Time Series for Price")
-    end
+    write_timeseries(path, setup,
+        TimeSeriesOutput("prices", dfPrice, transpose(price); reconstruct = true))
     return nothing
 end
 

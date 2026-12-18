@@ -36,3 +36,5 @@ $ julia Run.jl
 ```
 
 Once the model has completed, results will write to the `results` directory.
+
+To solve each stage with Benders decomposition instead, run `Run_benders.jl` in the same way. It uses `settings/genx_benders_settings.yml` for the duration of the run and writes results to the `results_benders` directory. That file turns the CO2 cap off (`CO2Cap: 0`), so its results are not comparable with those of `Run.jl`; the file explains why. With `Myopic: 0` in `settings/multi_stage_settings.yml`, `Run_benders.jl` instead solves all stages together with perfect foresight, in place of dual dynamic programming.
