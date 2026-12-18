@@ -25,6 +25,7 @@ export run_timedomainreduction!
 
 using JuMP # used for mathematical programming
 using DataFrames #This package allows put together data into a matrix
+import DuckDB # DuckDB and Parquet output
 using CSV
 using StatsBase
 using LinearAlgebra
@@ -34,7 +35,6 @@ using Clustering
 using Distances
 using Combinatorics
 using Random
-using RecursiveArrayTools
 using Statistics
 using HiGHS
 using Logging

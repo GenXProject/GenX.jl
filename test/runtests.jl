@@ -42,6 +42,10 @@ end
         include("test_electrolyzer.jl")
     end
 
+    @testset "Method of Morris" begin
+        include("test_methodofmorris.jl")
+    end
+
     @testset "Fusion" begin
         include("test_fusion.jl")
     end
@@ -64,6 +68,10 @@ end
 
     @testset "Multi Stage discrete transmission" begin
         include("test_multistage_discrete_transmission.jl")
+    end
+
+    @testset "Asymmetric transmission" begin
+        include("test_asymmetric_transmission.jl")
     end
 
     @testset "Multi Fuels" begin

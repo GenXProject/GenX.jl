@@ -9,21 +9,14 @@ function write_hourly_matching_prices(path::AbstractString,
         inputs::Dict,
         setup::Dict,
         EP::Model)
-    T = inputs["T"]     # Number of time steps (hours)
-    nHM = inputs["nHM"]     # Number of zones
+    nHM = inputs["nHM"]     # Number of hourly matching constraints
     scale_factor = setup["ParameterScale"] == 1 ? ModelScalingFactor : 1
 
-    ## Extract dual variables of constraints
-    dfHourlyMatchPrices = DataFrame(hm = 1:nHM) # The unit is $/MWh
     # Dividing dual variable for each hour with corresponding hourly weight to retrieve marginal cost of the constraint
-    price = dual.(EP[:cHourlyMatching]) ./ inputs["omega"] * scale_factor
-    dfHourlyMatchPrices = hcat(dfHourlyMatchPrices,
-        DataFrame(transpose(price), :auto))
+    price = dual.(EP[:cHourlyMatching]) ./ inputs["omega"] * scale_factor # The unit is $/MWh
 
-    auxNew_Names = [Symbol("Zone"); [Symbol("t$t") for t in 1:T]]
-    rename!(dfHourlyMatchPrices, auxNew_Names)
-
-    CSV.write(joinpath(path, "hourly_matching_prices.csv"),
-        dftranspose(dfHourlyMatchPrices, false), writeheader = false)
+    # one series per constraint; the column has always been labelled "Zone"
+    write_timeseries(path, setup,
+        TimeSeriesOutput("hourly_matching_prices", DataFrame(Zone = 1:nHM), transpose(price)))
     return nothing
 end

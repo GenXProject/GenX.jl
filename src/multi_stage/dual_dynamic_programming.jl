@@ -154,6 +154,7 @@ function run_ddp(outpath::AbstractString, models_d::Dict, setup::Dict, inputs_d:
               "(Myopic = 1), Benders decomposition (Benders = 1), or set Discrete_Build = 0.")
     end
 
+    validate_transmission_multistage(setup, inputs_d)
     start_cap_d, cap_track_d = configure_ddp_dicts(setup, inputs_d[1])
 
     times_a = [] # Array to store the total time of each iteration

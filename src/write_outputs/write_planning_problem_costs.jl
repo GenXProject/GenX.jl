@@ -1,26 +1,31 @@
 @doc raw"""
 	write_planning_problem_costs(path, inputs, setup, benders_results, planning_problem, benders_bundle=nothing)
 
-Write the Benders cost breakdown to `planning_problem_costs.csv`.
+Write the Benders cost breakdown to `planning_problem_costs.csv`. Its rows are named as in
+`costs.csv` (see [`COST_ROW_NAMES`](@ref)); the internal codes are given in brackets below.
 
-First-stage (planning) costs — total fixed cost (`cFix`), network expansion cost
-(`cNetworkExp`), and unmet planning policy penalty (`cUnmetPlanningPolicyPenalty`) — are
+First-stage (planning) costs — `Fixed costs` (`cFix`), `Network expansion costs`
+(`cNetworkExp`) and `Unmet planning policy penalty` (`cUnmetPlanningPolicyPenalty`) — are
 evaluated against the best Benders planning solution stored in `benders_results.planning_sol`
 (no re-solve required, so they are valid even when the master model holds no solver values).
+Fixed costs come from [`fixed_cost_breakdown`](@ref), as in `costs.csv`, and are also split
+into `Investment costs` (`cInv`) and `Fixed O&M costs` (`cFom`), which add up to
+`Fixed costs`.
 
 When `benders_bundle` is supplied, the operational (second-stage) costs aggregated from the
 solved subproblems are added as additional rows, mirroring the monolithic `write_costs`:
-variable O&M (`cVar`), fuel (`cFuel`), non-served energy (`cNSE`), and startup (`cStart`,
-non-fuel startup O&M plus startup fuel), and, with `Markets = 1`, market purchases
-(`cMarketPurchase`) and sales (`cMarketSales`, negative). In that case `cTotal` is the actual cost of the
-incumbent design (fixed + network + operational), which equals the Benders upper bound. When
-`benders_bundle` is `nothing` (e.g. the no-values early-return path) only the first-stage rows
-are written and `cTotal` is taken from the master objective `value(eObj)`.
+`Variable O&M costs` (`cVar`), `Fuel costs` (`cFuel`), `Non-served energy costs` (`cNSE`) and
+`Start-up costs` (`cStart`, non-fuel startup O&M plus startup fuel), and, with `Markets = 1`,
+`Market purchase costs` (`cMarketPurchase`) and `Market sales revenue` (`cMarketSales`,
+negative). In that case `Total cost` (`cTotal`) is the actual cost of the incumbent design
+(fixed + network + operational), which equals the Benders upper bound. When `benders_bundle`
+is `nothing` (e.g. the no-values early-return path) only the first-stage rows are written and
+`Total cost` is taken from the master objective `value(eObj)`.
 
 Per-zone columns (`Zone1 … ZoneZ`) are appended when multiple zones exist. Fixed costs are
 always broken out by zone; with a bundle the operational costs are too (matching the monolithic
-per-zone layout). System-wide rows without a per-resource attribution — `cNetworkExp` and
-`cUnmetPlanningPolicyPenalty` — are written as empty cells in each zone column.
+per-zone layout). System-wide rows without a per-resource attribution — network expansion and
+the unmet planning policy penalty — are written as empty cells in each zone column.
 """
 function write_planning_problem_costs(path::AbstractString, inputs::Dict, setup::Dict, benders_results::NamedTuple, planning_problem::Model, benders_bundle=nothing)
     gen = inputs["RESOURCES"]
@@ -37,9 +42,12 @@ function write_planning_problem_costs(path::AbstractString, inputs::Dict, setup:
     scale2 = setup["ParameterScale"] == 1 ? ModelScalingFactor^2 : 1.0
 
     # ---- First-stage (planning) costs, evaluated at the incumbent planning solution ----
-    cFix = value(val_fn, EP[:eTotalCFix]) +
-           (!isempty(inputs["STOR_ALL"]) && haskey(EP.obj_dict, :eTotalCFixEnergy) ? value(val_fn, EP[:eTotalCFixEnergy]) : 0.0) +
-           (!isempty(inputs["STOR_ASYMMETRIC"]) && haskey(EP.obj_dict, :eTotalCFixCharge) ? value(val_fn, EP[:eTotalCFixCharge]) : 0.0)
+    # Fixed costs per resource, the same attribution costs.csv uses: every resource's eCFix,
+    # storage energy and charge capacity, each co-located VRE+storage component and Allam.
+    fixed = fixed_cost_breakdown(EP, inputs, setup; val = x -> value(val_fn, x))
+    cFix = sum(fixed.fix; init = 0.0)
+    cFom = sum(fixed.fix_fom; init = 0.0)
+    cInv = cFix - cFom
 
     cNetworkExp = (setup["NetworkExpansion"] == 1 && Z > 1 && haskey(EP.obj_dict, :eTotalCNetworkExp)) ?
                   value(val_fn, EP[:eTotalCNetworkExp]) : 0.0
@@ -53,36 +61,25 @@ function write_planning_problem_costs(path::AbstractString, inputs::Dict, setup:
     end
 
     # Per-zone fixed cost from the incumbent planning solution (raw model units).
-    cfix_zone = zeros(Z)
-    for z in 1:Z
-        Y_ZONE = resources_in_zone_by_rid(gen, z)
-        STOR_ALL_ZONE = intersect(inputs["STOR_ALL"], Y_ZONE)
-        STOR_ASYMMETRIC_ZONE = intersect(inputs["STOR_ASYMMETRIC"], Y_ZONE)
-
-        c = sum(value.(val_fn, EP[:eCFix][y]) for y in Y_ZONE; init = 0.0)
-        if !isempty(STOR_ALL_ZONE) && haskey(EP.obj_dict, :eCFixEnergy)
-            c += sum(value.(val_fn, EP[:eCFixEnergy][y]) for y in STOR_ALL_ZONE; init = 0.0)
-        end
-        if !isempty(STOR_ASYMMETRIC_ZONE) && haskey(EP.obj_dict, :eCFixCharge)
-            c += sum(value.(val_fn, EP[:eCFixCharge][y]) for y in STOR_ASYMMETRIC_ZONE; init = 0.0)
-        end
-        cfix_zone[z] = c
-    end
+    zone_sum(v, z) = sum(v[resources_in_zone_by_rid(gen, z)]; init = 0.0)
+    cfix_zone = [zone_sum(fixed.fix, z) for z in 1:Z]
+    cfom_zone = [zone_sum(fixed.fix_fom, z) for z in 1:Z]
+    cinv_zone = cfix_zone .- cfom_zone
 
     if benders_bundle === nothing
         # No operational bundle available (e.g. master has no solver values): first-stage costs
         # only. cTotal comes from the master objective, which folds operational cost into vTHETA.
-        cost_list = ["cTotal", "cFix", "cNetworkExp", "cUnmetPlanningPolicyPenalty"]
+        cost_list = ["cTotal", "cFix", "cNetworkExp", "cUnmetPlanningPolicyPenalty", "cInv", "cFom"]
         cTotal = value(val_fn, EP[:eObj])
-        total_cost = [cTotal, cFix, cNetworkExp, cUnmetPolicy] .* scale2
-        dfCost = DataFrame(Costs = cost_list, Total = total_cost)
+        total_cost = [cTotal, cFix, cNetworkExp, cUnmetPolicy, cInv, cFom] .* scale2
+        dfCost = DataFrame(Costs = cost_row_name.(cost_list), Total = total_cost)
         for z in 1:Z
             # `missing` writes an empty cell, keeping the column numeric when
             # read back; a string placeholder makes the whole column text.
             dfCost[!, Symbol("Zone$z")] = [missing, cfix_zone[z] * scale2,
-                missing, missing]
+                missing, missing, cinv_zone[z] * scale2, cfom_zone[z] * scale2]
         end
-        CSV.write(joinpath(path, "planning_problem_costs.csv"), dfCost)
+        write_table(path, "planning_problem_costs", dfCost)
         return nothing
     end
 
@@ -118,14 +115,17 @@ function write_planning_problem_costs(path::AbstractString, inputs::Dict, setup:
     cTotal = cFix + cVar + cFuel + cNSE + cStart + cNetworkExp + cUnmetPolicy +
              cMarketPurchase + cMarketSales
 
-    cost_list = ["cTotal", "cFix", "cVar", "cFuel", "cNSE", "cStart", "cNetworkExp", "cUnmetPlanningPolicyPenalty"]
-    total_cost = [cTotal, cFix, cVar, cFuel, cNSE, cStart, cNetworkExp, cUnmetPolicy] .* scale2
+    # cInv and cFom split cFix, so they are not part of cTotal.
+    cost_list = ["cTotal", "cFix", "cVar", "cFuel", "cNSE", "cStart", "cNetworkExp",
+        "cUnmetPlanningPolicyPenalty", "cInv", "cFom"]
+    total_cost = [cTotal, cFix, cVar, cFuel, cNSE, cStart, cNetworkExp, cUnmetPolicy,
+        cInv, cFom] .* scale2
     has_markets = setup["Markets"] == 1
     if has_markets
         append!(cost_list, ["cMarketPurchase", "cMarketSales"])
         append!(total_cost, [cMarketPurchase, cMarketSales] .* scale2)
     end
-    dfCost = DataFrame(Costs = cost_list, Total = total_cost)
+    dfCost = DataFrame(Costs = cost_row_name.(cost_list), Total = total_cost)
 
     for z in 1:Z
         col = Union{Missing, Float64}[
@@ -137,11 +137,13 @@ function write_planning_problem_costs(path::AbstractString, inputs::Dict, setup:
             cstart_zone[z] * scale2,
             missing,
             missing,
+            cinv_zone[z] * scale2,
+            cfom_zone[z] * scale2,
         ]
         has_markets && append!(col, [cmkt_buy_zone[z] * scale2, cmkt_sell_zone[z] * scale2])
         dfCost[!, Symbol("Zone$z")] = col
     end
 
-    CSV.write(joinpath(path, "planning_problem_costs.csv"), dfCost)
+    write_table(path, "planning_problem_costs", dfCost)
     return nothing
 end

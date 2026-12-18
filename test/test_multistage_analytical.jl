@@ -110,18 +110,27 @@ end
         disc = totals(joinpath(outdir, "results_p$p", "costs.csv"))
         undisc = totals(joinpath(outdir, "results_p$p", "costs_undiscounted.csv"))
 
-        @test disc["cTotal"] ≈ expected_discounted(p) rtol=1e-6
-        @test undisc["cTotal"] ≈ expected_undiscounted(p) rtol=1e-6
+        @test disc["Total cost"] ≈ expected_discounted(p) rtol=1e-6
+        @test undisc["Total cost"] ≈ expected_undiscounted(p) rtol=1e-6
 
         # And each component separately, so a failure localises.
-        @test disc["cFix"] ≈ df(p) * (annuity(p) * inv_annual(p) +
+        @test disc["Fixed costs"] ≈ df(p) * (annuity(p) * inv_annual(p) +
                                       opexmult(p) * fom_annual(p)) rtol=1e-6
-        @test disc["cVar"] ≈ df(p) * opexmult(p) * var_annual(p) rtol=1e-6
-        @test disc["cFuel"] ≈ df(p) * opexmult(p) * fuel_annual(p) rtol=1e-6
-        @test undisc["cFix"] ≈ paym(p) * inv_annual(p) +
+        @test disc["Variable O&M costs"] ≈ df(p) * opexmult(p) * var_annual(p) rtol=1e-6
+        @test disc["Fuel costs"] ≈ df(p) * opexmult(p) * fuel_annual(p) rtol=1e-6
+        @test undisc["Fixed costs"] ≈ paym(p) * inv_annual(p) +
                                STAGE_LENS[p] * fom_annual(p) rtol=1e-6
-        @test undisc["cVar"] ≈ STAGE_LENS[p] * var_annual(p) rtol=1e-6
-        @test undisc["cFuel"] ≈ STAGE_LENS[p] * fuel_annual(p) rtol=1e-6
+        @test undisc["Variable O&M costs"] ≈ STAGE_LENS[p] * var_annual(p) rtol=1e-6
+        @test undisc["Fuel costs"] ≈ STAGE_LENS[p] * fuel_annual(p) rtol=1e-6
+
+        # cFix split into its investment and fixed O&M parts
+        @test disc["Investment costs"] ≈ df(p) * annuity(p) * inv_annual(p) rtol=1e-6
+        @test disc["Fixed O&M costs"] ≈ df(p) * opexmult(p) * fom_annual(p) rtol=1e-6
+        @test undisc["Investment costs"] ≈ paym(p) * inv_annual(p) rtol=1e-6
+        @test undisc["Fixed O&M costs"] ≈ STAGE_LENS[p] * fom_annual(p) rtol=1e-6
+        for c in (disc, undisc)
+            @test c["Investment costs"] + c["Fixed O&M costs"] ≈ c["Fixed costs"] rtol=1e-12
+        end
     end
 
     # The discounted stage total is what the objective charges for that stage.
@@ -130,7 +139,7 @@ end
         # Both sides come from the same solution, so solver error cancels and
         # this is tighter than the checks against hand-computed values, which
         # are bounded by the solver's feasibility tolerance.
-        @test disc["cTotal"] ≈ objective_value(EP[p]) - value(EP[p][:vALPHA]) rtol=1e-10
+        @test disc["Total cost"] ≈ objective_value(EP[p]) - value(EP[p][:vALPHA]) rtol=1e-10
     end
 
     rm(outdir, recursive = true, force = true)
