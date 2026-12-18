@@ -138,6 +138,7 @@ function run_myopic_multistage_benders(outpath::AbstractString, inputs_d::Dict, 
 	@assert settings_d["Myopic"] == 1 "run_myopic_multistage_benders is only valid for myopic models. Update your settings to have Myopic: 1."
 
 	num_stages = settings_d["NumStages"]
+	validate_transmission_multistage(setup, inputs_d)
 	start_cap_d, cap_track_d = configure_ddp_dicts(setup, inputs_d[1])
 
 	stage_stats = Dict{Int, NamedTuple}()
@@ -252,6 +253,7 @@ These are the links that the DDP enforces by fixing right-hand sides between sta
 stages of one model. `stage_objects[t]` holds the objects of stage ``t`` by name.
 """
 function link_stages!(stage_objects::Vector, setup::Dict, inputs_d::Dict)
+	validate_transmission_multistage(setup, inputs_d)
 	start_cap_d, cap_track_d = configure_ddp_dicts(setup, inputs_d[1])
 
 	for t in 2:length(stage_objects)

@@ -83,6 +83,7 @@ function investment_transmission!(EP::Model, inputs::Dict, setup::Dict)
     else
         @expression(EP, eAvail_Trans_Cap[l = 1:L], eTransMax[l])
     end
+    add_reverse_trans_capacity!(EP, inputs)
 
     ## Objective Function Expressions ##
 
@@ -133,6 +134,29 @@ function investment_transmission!(EP::Model, inputs::Dict, setup::Dict)
     end
     #END network expansion contraints
 
+end
+
+@doc raw"""
+    add_reverse_trans_capacity!(EP::Model, inputs::Dict)
+
+Create `eAvail_Trans_Cap_Reverse`, the available transmission capacity of each line in the
+reverse direction (from `End_Zone` to `Start_Zone`). `eAvail_Trans_Cap` is the capacity in the
+forward direction.
+
+Transmission expansion adds the same capacity in both directions, so the reverse capacity is the
+forward capacity plus a fixed offset, $\delta_{l}$ (`pTrans_Reverse_Offset`), equal to
+`Line_Max_Flow_Reverse_MW` minus `Line_Max_Flow_MW`:
+```math
+\begin{aligned}
+    &\varphi^{cap,rev}_{l} = \varphi^{cap}_{l} + \delta_{l}, &\quad \forall l \in \mathcal{L}
+\end{aligned}
+```
+The offset is zero for lines with the same capacity in both directions.
+"""
+function add_reverse_trans_capacity!(EP::Model, inputs::Dict)
+    L = inputs["L"]
+    offset = get(inputs, "pTrans_Reverse_Offset", zeros(L))
+    @expression(EP, eAvail_Trans_Cap_Reverse[l = 1:L], EP[:eAvail_Trans_Cap][l]+offset[l])
 end
 
 @doc raw"""
