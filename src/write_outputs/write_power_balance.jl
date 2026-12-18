@@ -16,7 +16,7 @@ function write_power_balance(path::AbstractString, inputs::Dict, setup::Dict, EP
     Com_list = ["Generation", "Storage_Discharge", "Storage_Charge",
         "Flexible_Demand_Defer", "Flexible_Demand_Stasify",
         "Demand_Response", "Nonserved_Energy",
-        "Transmission_NetExport", "Transmission_Losses",
+        "Transmission_NetImport", "Transmission_Losses",
         "Demand"]
     if !isempty(ELECTROLYZER)
         push!(Com_list, "Electrolyzer_Consumption")
@@ -71,7 +71,7 @@ function write_power_balance(path::AbstractString, inputs::Dict, setup::Dict, EP
         end
         powerbalance[row("Nonserved_Energy"), :] = value.(EP[:vNSE][1, :, z])
         if Z >= 2
-            powerbalance[row("Transmission_NetExport"), :] = (value.(EP[:ePowerBalanceNetExportFlows][:,
+            powerbalance[row("Transmission_NetImport"), :] = (value.(EP[:ePowerBalanceNetExportFlows][:,
                 z]))' # Transpose
             powerbalance[row("Transmission_Losses"), :] = -(value.(EP[:eLosses_By_Zone][z, :]))
         end

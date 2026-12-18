@@ -24,6 +24,7 @@ function run_myopic_multistage(outpath::AbstractString, models_d::Dict, setup::D
     num_stages = settings_d["NumStages"]  # Total number of investment planning stages
     write_intermittent_outputs = settings_d["WriteIntermittentOutputs"] == 1 # 1 if write outputs for each stage
 
+    validate_transmission_multistage(setup, inputs_d)
     start_cap_d, cap_track_d = configure_ddp_dicts(setup, inputs_d[1])
 
     ## solve

@@ -38,6 +38,10 @@ end
         include("test_electrolyzer.jl")
     end
 
+    @testset "Method of Morris" begin
+        include("test_methodofmorris.jl")
+    end
+
     @testset "Fusion" begin
         include("test_fusion.jl")
     end
@@ -56,6 +60,10 @@ end
 
     @testset "DCOPF Network Expansion" begin
         include("test_DCOPF_expansion.jl")
+    end
+
+    @testset "Asymmetric transmission" begin
+        include("test_asymmetric_transmission.jl")
     end
 
     @testset "Multi Fuels" begin

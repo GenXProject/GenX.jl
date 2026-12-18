@@ -80,11 +80,11 @@ end
         GenX.write_costs(path, inputs, settings, EP)
         costs = CSV.read(joinpath(path, "costs.csv"), DataFrame)
         row(k) = costs[findfirst(==(k), costs.Costs), :]
-        @test row("cTotal").Total≈objective_value(EP) * scale^2 rtol=1e-6
-        @test row("cMarketPurchase").Total≈value(EP[:eTotalCMarketBuy]) * scale^2 rtol=1e-6
-        @test row("cMarketSales").Total≈value(EP[:eTotalCMarketSell]) * scale^2 rtol=1e-6
-        @test row("cMarketSales").Total < 0
-        for k in ("cMarketPurchase", "cMarketSales")
+        @test row("Total cost").Total≈objective_value(EP) * scale^2 rtol=1e-6
+        @test row("Market purchase costs").Total≈value(EP[:eTotalCMarketBuy]) * scale^2 rtol=1e-6
+        @test row("Market sales revenue").Total≈value(EP[:eTotalCMarketSell]) * scale^2 rtol=1e-6
+        @test row("Market sales revenue").Total < 0
+        for k in ("Market purchase costs", "Market sales revenue")
             @test sum(row(k)[Symbol("Zone$z")] for z in 1:Z)≈row(k).Total rtol=1e-9
             @test all(row(k)[Symbol("Zone$z")] == 0 for z in 1:Z if !(z in MZ))
         end
@@ -109,6 +109,13 @@ end
         isell = findfirst((comp .== "Market_Sell") .& (zone .== "1"))
         @test hourly[:, ibuy]≈buy[1, :] .* scale rtol=1e-6
         @test hourly[:, isell]≈-sell[1, :] .* scale rtol=1e-6
+
+        # power_balance.csv: the transmission row reports net imports into the zone
+        @test !any(comp .== "Transmission_NetExport")
+        inetimp = findfirst((comp .== "Transmission_NetImport") .& (zone .== "1"))
+        @test inetimp !== nothing
+        net_export = value.(EP[:eNet_Export_Flows][1, :])
+        @test hourly[:, inetimp]≈-net_export .* scale rtol=1e-6
     end
 end
 
