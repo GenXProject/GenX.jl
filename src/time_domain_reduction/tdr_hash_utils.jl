@@ -1,331 +1,165 @@
-"""
-    tdr_hash_utils.jl
+# Utilities to record the inputs used by time domain reduction (TDR) and to detect when they have
+# changed, so that stale clustered inputs are not reused.
 
-Utilities for computing and verifying hashes of time series input files
-used in Time Domain Reduction (TDR) to detect when input data has changed.
-"""
+const TDR_HASH_FILENAME = "tdr_input_hashes.yml"
+const TDR_SETTINGS_FILENAME = "time_domain_reduction_settings.yml"
 
-using SHA
-using YAML
-using Dates
+# Time series files in the system folder that `cluster_inputs` reads (through `load_inputs`) and
+# reduces. A file that is not present in the case is skipped.
+const TDR_TIME_SERIES_FILES = [
+    "Demand_data.csv",
+    "Load_data.csv",
+    "Generators_variability.csv",
+    "Fuels_data.csv",
+    "Vre_and_stor_solar_variability.csv",
+    "Vre_and_stor_wind_variability.csv",
+    "Hourly_matching_requirement.csv",
+    "Market_price.csv",
+    "Market_emissions.csv",
+]
 
 @doc raw"""
     compute_file_hash(filepath::AbstractString)
 
-Compute SHA256 hash of a file. Works with both text files (CSV, YAML) 
-and binary files (Parquet, gzipped files).
-
-# Arguments
-- `filepath::AbstractString`: Path to the file to hash
-
-# Returns
-- String: Hexadecimal representation of the SHA256 hash
-
-# Example
-```julia
-hash = compute_file_hash("path/to/file.csv")
-hash_parquet = compute_file_hash("path/to/file.parquet")
-hash_gzip = compute_file_hash("path/to/file.csv.gz")
-```
+Return the SHA-256 hash of the file at `filepath` as a hexadecimal string, or `nothing` if the
+file does not exist. The file is read as bytes, so any format (CSV, YAML, Parquet, gzip, ...)
+can be hashed.
 """
 function compute_file_hash(filepath::AbstractString)
-    if !isfile(filepath)
-        return nothing
+    isfile(filepath) || return nothing
+    return open(filepath) do io
+        bytes2hex(sha256(io))
     end
-    # Read file in binary mode to handle both text and binary files (parquet, gzip, etc.)
-    return bytes2hex(sha256(read(filepath)))
 end
 
 @doc raw"""
-    get_tdr_input_files(case_path::AbstractString, setup::Dict)
+    tdr_input_files(system_path::AbstractString, settings_path::AbstractString)
 
-Get list of time series input files that should be hashed for TDR validation.
-
-# Arguments
-- `case_path::AbstractString`: Path to the case directory
-- `setup::Dict`: GenX settings dictionary
-
-# Returns
-- Dict{String, String}: Dictionary mapping file keys to their full paths
-
-# Example
-```julia
-files = get_tdr_input_files("/path/to/case", setup)
-```
+Return a `Dict` from file name to path of the inputs that time domain reduction reads for the case
+or stage whose system folder is `system_path`: the time series files present in `system_path`
+and `time_domain_reduction_settings.yml` in `settings_path`.
 """
-function get_tdr_input_files(case_path::AbstractString, setup::Dict)
-    system_path = joinpath(case_path, setup["SystemFolder"])
-    settings_path = joinpath(case_path, "settings")
-    
+function tdr_input_files(system_path::AbstractString, settings_path::AbstractString)
     files = Dict{String, String}()
-    
-    # Add demand data file (either Demand_data.csv or Load_data.csv)
-    demand_file = joinpath(system_path, "Demand_data.csv")
-    if isfile(demand_file)
-        files["Demand_data"] = demand_file
-    else
-        load_file = joinpath(system_path, "Load_data.csv")
-        if isfile(load_file)
-            files["Load_data"] = load_file
-        end
+    for filename in TDR_TIME_SERIES_FILES
+        filepath = joinpath(system_path, filename)
+        isfile(filepath) && (files[filename] = filepath)
     end
-    
-    # Add generator variability file
-    genvar_file = joinpath(system_path, "Generators_variability.csv")
-    if isfile(genvar_file)
-        files["Generators_variability"] = genvar_file
-    end
-    
-    # Add fuels data file
-    fuels_file = joinpath(system_path, "Fuels_data.csv")
-    if isfile(fuels_file)
-        files["Fuels_data"] = fuels_file
-    end
-    
-    # Add TDR settings file
-    tdr_settings_file = joinpath(settings_path, "time_domain_reduction_settings.yml")
-    if isfile(tdr_settings_file)
-        files["TDR_settings"] = tdr_settings_file
-    end
-    
+    tdr_settings_file = joinpath(settings_path, TDR_SETTINGS_FILENAME)
+    isfile(tdr_settings_file) && (files[TDR_SETTINGS_FILENAME] = tdr_settings_file)
     return files
 end
 
 @doc raw"""
-    get_tdr_input_files_multistage(case_path::AbstractString, setup::Dict, stage_id::Int)
+    compute_tdr_input_hashes(system_path::AbstractString, settings_path::AbstractString)
 
-Get list of time series input files for a specific multi-stage planning stage.
-
-# Arguments
-- `case_path::AbstractString`: Path to the case directory
-- `setup::Dict`: GenX settings dictionary
-- `stage_id::Int`: Stage identifier for multi-stage problems
-
-# Returns
-- Dict{String, String}: Dictionary mapping file keys to their full paths
+Return a `Dict` from file name to SHA-256 hash of the inputs given by
+[`tdr_input_files`](@ref).
 """
-function get_tdr_input_files_multistage(case_path::AbstractString, 
-                                        setup::Dict, 
-                                        stage_id::Int)
-    input_stage_path = joinpath(case_path, "inputs", "inputs_p$(stage_id)")
-    system_path = joinpath(input_stage_path, setup["SystemFolder"])
-    settings_path = joinpath(case_path, "settings")
-    
-    files = Dict{String, String}()
-    
-    # Add demand data file
-    demand_file = joinpath(system_path, "Demand_data.csv")
-    if isfile(demand_file)
-        files["Demand_data_p$(stage_id)"] = demand_file
-    else
-        load_file = joinpath(system_path, "Load_data.csv")
-        if isfile(load_file)
-            files["Load_data_p$(stage_id)"] = load_file
-        end
-    end
-    
-    # Add generator variability file
-    genvar_file = joinpath(system_path, "Generators_variability.csv")
-    if isfile(genvar_file)
-        files["Generators_variability_p$(stage_id)"] = genvar_file
-    end
-    
-    # Add fuels data file
-    fuels_file = joinpath(system_path, "Fuels_data.csv")
-    if isfile(fuels_file)
-        files["Fuels_data_p$(stage_id)"] = fuels_file
-    end
-    
-    # Add TDR settings file (shared across stages)
-    tdr_settings_file = joinpath(settings_path, "time_domain_reduction_settings.yml")
-    if isfile(tdr_settings_file)
-        files["TDR_settings"] = tdr_settings_file
-    end
-    
-    return files
+function compute_tdr_input_hashes(system_path::AbstractString, settings_path::AbstractString)
+    return Dict{String, String}(filename => compute_file_hash(filepath)
+                                for (filename, filepath) in tdr_input_files(system_path, settings_path))
 end
 
 @doc raw"""
-    compute_tdr_input_hashes(case_path::AbstractString, setup::Dict)
+    save_tdr_hash_file(tdr_path::AbstractString, hashes::AbstractDict)
 
-Compute hashes for all TDR input files.
-
-# Arguments
-- `case_path::AbstractString`: Path to the case directory
-- `setup::Dict`: GenX settings dictionary
-
-# Returns
-- Dict{String, String}: Dictionary mapping file keys to their hash values
-
-# Example
-```julia
-hashes = compute_tdr_input_hashes("/path/to/case", setup)
-```
+Write `hashes` to `tdr_input_hashes.yml` in the time domain reduction folder `tdr_path` and
+return the path of the file.
 """
-function compute_tdr_input_hashes(case_path::AbstractString, setup::Dict)
-    files = get_tdr_input_files(case_path, setup)
-    hashes = Dict{String, String}()
-    
-    for (key, filepath) in files
-        hash = compute_file_hash(filepath)
-        if !isnothing(hash)
-            hashes[key] = hash
-        end
-    end
-    
-    return hashes
-end
-
-@doc raw"""
-    compute_tdr_input_hashes_multistage(case_path::AbstractString, setup::Dict, stage_id::Int)
-
-Compute hashes for all TDR input files in a multi-stage planning stage.
-
-# Arguments
-- `case_path::AbstractString`: Path to the case directory
-- `setup::Dict`: GenX settings dictionary
-- `stage_id::Int`: Stage identifier for multi-stage problems
-
-# Returns
-- Dict{String, String}: Dictionary mapping file keys to their hash values
-
-# Example
-```julia
-hashes = compute_tdr_input_hashes_multistage("/path/to/case", setup, 1)
-```
-"""
-function compute_tdr_input_hashes_multistage(case_path::AbstractString, 
-                                             setup::Dict, 
-                                             stage_id::Int)
-    files = get_tdr_input_files_multistage(case_path, setup, stage_id)
-    hashes = Dict{String, String}()
-    
-    for (key, filepath) in files
-        hash = compute_file_hash(filepath)
-        if !isnothing(hash)
-            hashes[key] = hash
-        end
-    end
-    
-    return hashes
-end
-
-@doc raw"""
-    save_tdr_hash_file(tdr_results_path::AbstractString, hashes::Dict)
-
-Save computed hashes to a YAML file in the TDR_Results folder.
-
-# Arguments
-- `tdr_results_path::AbstractString`: Path to the TDR_Results directory
-- `hashes::Dict`: Dictionary of file hashes to save
-
-# Example
-```julia
-save_tdr_hash_file("/path/to/TDR_Results", hashes)
-```
-"""
-function save_tdr_hash_file(tdr_results_path::AbstractString, hashes::Dict)
-    # Ensure the directory exists
-    if !isdir(tdr_results_path)
-        mkpath(tdr_results_path)
-    end
-    
-    hash_file_path = joinpath(tdr_results_path, "tdr_input_hashes.yml")
-    
-    # Add metadata
-    hash_data = Dict(
-        "created_at" => string(Dates.now()),
-        "file_hashes" => hashes
-    )
-    
-    YAML.write_file(hash_file_path, hash_data)
-    
+function save_tdr_hash_file(tdr_path::AbstractString, hashes::AbstractDict)
+    mkpath(tdr_path)
+    hash_file_path = joinpath(tdr_path, TDR_HASH_FILENAME)
+    YAML.write_file(hash_file_path,
+        Dict("created_at" => string(now()), "file_hashes" => Dict(hashes)))
     return hash_file_path
 end
 
 @doc raw"""
-    load_tdr_hash_file(tdr_results_path::AbstractString)
+    load_tdr_hash_file(tdr_path::AbstractString)
 
-Load previously saved hashes from the TDR_Results folder.
-
-# Arguments
-- `tdr_results_path::AbstractString`: Path to the TDR_Results directory
-
-# Returns
-- Union{Dict, Nothing}: Dictionary of file hashes, or nothing if file doesn't exist
-
-# Example
-```julia
-stored_hashes = load_tdr_hash_file("/path/to/TDR_Results")
-```
+Return the file hashes stored in `tdr_input_hashes.yml` in the time domain reduction folder
+`tdr_path`, or `nothing` if the file does not exist or cannot be read.
 """
-function load_tdr_hash_file(tdr_results_path::AbstractString)
-    hash_file_path = joinpath(tdr_results_path, "tdr_input_hashes.yml")
-    
-    if !isfile(hash_file_path)
-        return nothing
-    end
-    
-    try
-        hash_data = YAML.load_file(hash_file_path)
-        if !haskey(hash_data, "file_hashes")
-            @warn "TDR hash file missing 'file_hashes' key"
-            return nothing
-        end
-        return hash_data["file_hashes"]
+function load_tdr_hash_file(tdr_path::AbstractString)
+    hash_file_path = joinpath(tdr_path, TDR_HASH_FILENAME)
+    isfile(hash_file_path) || return nothing
+    hash_data = try
+        YAML.load_file(hash_file_path)
     catch e
-        @warn "Failed to load TDR hash file: $e"
+        @warn "Could not read $hash_file_path: $e"
         return nothing
     end
+    if !(hash_data isa AbstractDict) || !(get(hash_data, "file_hashes", nothing) isa AbstractDict)
+        @warn "$hash_file_path does not contain a `file_hashes` entry."
+        return nothing
+    end
+    return Dict{String, String}(string(k) => string(v) for (k, v) in hash_data["file_hashes"])
 end
 
 @doc raw"""
-    tdr_inputs_have_changed(case_path::AbstractString, tdr_results_path::AbstractString, setup::Dict)
+    write_tdr_input_hashes(path::AbstractString, settings_path::AbstractString, setup::Dict)
 
-Check if TDR input files have changed since the last clustering.
-
-# Arguments
-- `case_path::AbstractString`: Path to the case directory
-- `tdr_results_path::AbstractString`: Path to the TDR_Results directory
-- `setup::Dict`: GenX settings dictionary
-
-# Returns
-- Bool: true if inputs have changed or hash file doesn't exist, false otherwise
-
-# Example
-```julia
-if tdr_inputs_have_changed(case, tdr_path, setup)
-    println("Input files have changed, need to re-run TDR")
-end
-```
+Record the hashes of the time domain reduction inputs of the case (or multi-stage stage) in
+`path`, in the `TimeDomainReductionFolder` of `path`.
 """
-function tdr_inputs_have_changed(case_path::AbstractString, 
-                                  tdr_results_path::AbstractString, 
-                                  setup::Dict)
-    # Load stored hashes
-    stored_hashes = load_tdr_hash_file(tdr_results_path)
-    
-    # If no hash file exists, assume files have changed
-    if isnothing(stored_hashes)
-        return true
+function write_tdr_input_hashes(path::AbstractString, settings_path::AbstractString, setup::Dict)
+    hashes = compute_tdr_input_hashes(joinpath(path, setup["SystemFolder"]), settings_path)
+    return save_tdr_hash_file(joinpath(path, setup["TimeDomainReductionFolder"]), hashes)
+end
+
+@doc raw"""
+    changed_tdr_inputs(path::AbstractString, settings_path::AbstractString, setup::Dict)
+
+Compare the time domain reduction inputs of the case (or multi-stage stage) in `path` with the
+hashes recorded when its `TimeDomainReductionFolder` was written. Return the sorted names of the
+files that were changed, added or removed, or `nothing` if no hashes were recorded.
+"""
+function changed_tdr_inputs(path::AbstractString, settings_path::AbstractString, setup::Dict)
+    stored = load_tdr_hash_file(joinpath(path, setup["TimeDomainReductionFolder"]))
+    isnothing(stored) && return nothing
+    current = compute_tdr_input_hashes(joinpath(path, setup["SystemFolder"]), settings_path)
+    return sort!([filename for filename in union(keys(stored), keys(current))
+                  if get(stored, filename, nothing) != get(current, filename, nothing)])
+end
+
+@doc raw"""
+    time_domain_reduced_files_current(path::AbstractString, settings_path::AbstractString, setup::Dict)
+
+Return `true` if the time domain reduced files of the case (or multi-stage stage) in `path` exist
+and were created from its current inputs, so that they can be reused. Return `false`, after
+printing the reason, if the inputs have changed or if no hashes of the inputs were recorded.
+"""
+function time_domain_reduced_files_current(path::AbstractString,
+        settings_path::AbstractString,
+        setup::Dict)
+    tdr_path = joinpath(path, setup["TimeDomainReductionFolder"])
+    time_domain_reduced_files_exist(tdr_path) || return false
+    changed = changed_tdr_inputs(path, settings_path, setup)
+    if isnothing(changed)
+        println("$tdr_path has no record of the inputs it was created from ($TDR_HASH_FILENAME).")
+        return false
+    elseif !isempty(changed)
+        println("Inputs changed since $tdr_path was created: $(join(changed, ", ")).")
+        return false
     end
-    
-    # Compute current hashes
-    current_hashes = compute_tdr_input_hashes(case_path, setup)
-    
-    # Check if any hash has changed
-    for (key, current_hash) in current_hashes
-        if !haskey(stored_hashes, key) || stored_hashes[key] != current_hash
-            return true
-        end
+    return true
+end
+
+@doc raw"""
+    reuse_time_domain_reduced_files(case::AbstractString, settings_path::AbstractString, setup::Dict)
+
+Return `true` if time domain reduction can be skipped for `case` because the time domain reduced
+files exist and were created from the current inputs: those of the case, or, in a multi-stage
+case, those of every stage. `setup["MultiStageSettingsDict"]` must be set for a multi-stage case.
+"""
+function reuse_time_domain_reduced_files(case::AbstractString,
+        settings_path::AbstractString,
+        setup::Dict)
+    if setup["MultiStage"] == 1
+        num_stages = setup["MultiStageSettingsDict"]["NumStages"]
+        return all(time_domain_reduced_files_current(joinpath(case, "inputs", "inputs_p$t"),
+                       settings_path, setup) for t in 1:num_stages)
     end
-    
-    # Check if any stored file is missing from current files
-    for key in keys(stored_hashes)
-        if !haskey(current_hashes, key)
-            return true
-        end
-    end
-    
-    return false
+    return time_domain_reduced_files_current(case, settings_path, setup)
 end

@@ -70,27 +70,11 @@ function run_genx_case!(case::AbstractString, optimizer::Any = HiGHS.Optimizer)
     end
 end
 
-function time_domain_reduced_files_exist(tdrpath, case_path=nothing, setup=nothing)
+function time_domain_reduced_files_exist(tdrpath)
     tdr_demand = file_exists(tdrpath, ["Demand_data.csv", "Load_data.csv"])
     tdr_genvar = isfile(joinpath(tdrpath, "Generators_variability.csv"))
     tdr_fuels = isfile(joinpath(tdrpath, "Fuels_data.csv"))
-    files_exist = (tdr_demand && tdr_genvar && tdr_fuels)
-    
-    # If files don't exist, return false
-    if !files_exist
-        return false
-    end
-    
-    # If case_path and setup are provided, also check if input files have changed
-    if !isnothing(case_path) && !isnothing(setup)
-        inputs_changed = tdr_inputs_have_changed(case_path, tdrpath, setup)
-        if inputs_changed
-            println("TDR input files or settings have changed since last clustering.")
-            return false
-        end
-    end
-    
-    return true
+    return (tdr_demand && tdr_genvar && tdr_fuels)
 end
 
 function run_genx_case_simple!(case::AbstractString, mysetup::Dict, optimizer::Any)
@@ -98,10 +82,9 @@ function run_genx_case_simple!(case::AbstractString, mysetup::Dict, optimizer::A
 
     ### Cluster time series inputs if necessary and if specified by the user
     if mysetup["TimeDomainReduction"] == 1
-        TDRpath = joinpath(case, mysetup["TimeDomainReductionFolder"])
         system_path = joinpath(case, mysetup["SystemFolder"])
         prevent_doubled_timedomainreduction(system_path)
-        if !time_domain_reduced_files_exist(TDRpath, case, mysetup)
+        if !reuse_time_domain_reduced_files(case, settings_path, mysetup)
             println("Clustering Time Series Data (Grouped)...")
             cluster_inputs(case, settings_path, mysetup)
         else
@@ -163,10 +146,9 @@ function run_genx_case_multistage!(case::AbstractString, mysetup::Dict, optimize
         TDRSettingsDict = YAML.load(open(tdr_settings))
 
         first_stage_path = joinpath(case, "inputs", "inputs_p1")
-        TDRpath = joinpath(first_stage_path, mysetup["TimeDomainReductionFolder"])
         system_path = joinpath(first_stage_path, mysetup["SystemFolder"])
         prevent_doubled_timedomainreduction(system_path)
-        if !time_domain_reduced_files_exist(TDRpath, case, mysetup)
+        if !reuse_time_domain_reduced_files(case, settings_path, mysetup)
             if (mysetup["MultiStage"] == 1) &&
                (TDRSettingsDict["MultiStageConcatenate"] == 0)
                 println("Clustering Time Series Data (Individually)...")
@@ -290,10 +272,9 @@ function run_genx_case_multistage_benders!(case::AbstractString, mysetup::Dict, 
         TDRSettingsDict = YAML.load(open(tdr_settings))
 
         first_stage_path = joinpath(case, "inputs", "inputs_p1")
-        TDRpath = joinpath(first_stage_path, mysetup["TimeDomainReductionFolder"])
         system_path = joinpath(first_stage_path, mysetup["SystemFolder"])
         prevent_doubled_timedomainreduction(system_path)
-        if !time_domain_reduced_files_exist(TDRpath)
+        if !reuse_time_domain_reduced_files(case, settings_path, mysetup)
             if TDRSettingsDict["MultiStageConcatenate"] == 0
                 println("Clustering Time Series Data (Individually)...")
                 for stage_id in 1:num_stages
@@ -368,10 +349,9 @@ function run_genx_case_benders!(case::AbstractString, mysetup::Dict, optimizer::
     settings_path = get_settings_path(case)    
     ### Cluster time series inputs if necessary and if specified by the user
     if mysetup["TimeDomainReduction"] == 1
-        TDRpath = joinpath(case, mysetup["TimeDomainReductionFolder"])
         system_path = joinpath(case, mysetup["SystemFolder"])
         prevent_doubled_timedomainreduction(system_path)
-        if !time_domain_reduced_files_exist(TDRpath)
+        if !reuse_time_domain_reduced_files(case, settings_path, mysetup)
             println("Clustering Time Series Data (Grouped)...")
             cluster_inputs(case, settings_path, mysetup)
         else

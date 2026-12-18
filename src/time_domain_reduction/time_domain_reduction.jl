@@ -1498,14 +1498,13 @@ function cluster_inputs(inpath,
                 end
                 YAML.write_file(joinpath(inpath, "inputs", Stage_Outfiles[per]["YAML"]),
                     myTDRsetup)
-                
-                ### Save hash file for input validation (once per stage)
+
+                ### TDR_Results/tdr_input_hashes.yml
                 if v
-                    println("Writing hash file for input validation...")
+                    println("Writing hashes of the inputs...")
                 end
-                input_hashes = compute_tdr_input_hashes_multistage(inpath, mysetup, per)
-                stage_tdr_path = joinpath(inpath, "inputs", "inputs_p$per", TimeDomainReductionFolder)
-                save_tdr_hash_file(stage_tdr_path, input_hashes)
+                write_tdr_input_hashes(joinpath(inpath, "inputs", "inputs_p$per"),
+                    settings_path, mysetup)
             end
 
         else
@@ -1685,14 +1684,13 @@ function cluster_inputs(inpath,
             YAML.write_file(
                 joinpath(inpath, "inputs", input_stage_directory, YAML_Outfile),
                 myTDRsetup)
-            
-            ### Save hash file for input validation
+
+            ### TDR_Results/tdr_input_hashes.yml
             if v
-                println("Writing hash file for input validation...")
+                println("Writing hashes of the inputs...")
             end
-            input_hashes = compute_tdr_input_hashes_multistage(inpath, mysetup, stage_id)
-            stage_tdr_path = joinpath(inpath, "inputs", input_stage_directory, TimeDomainReductionFolder)
-            save_tdr_hash_file(stage_tdr_path, input_hashes)
+            write_tdr_input_hashes(joinpath(inpath, "inputs", input_stage_directory),
+                settings_path, mysetup)
         end
     else
         if v
@@ -1830,13 +1828,12 @@ function cluster_inputs(inpath,
             println("Writing .yml settings...")
         end
         YAML.write_file(joinpath(inpath, YAML_Outfile), myTDRsetup)
-        
-        ### Save hash file for input validation
+
+        ### TDR_Results/tdr_input_hashes.yml
         if v
-            println("Writing hash file for input validation...")
+            println("Writing hashes of the inputs...")
         end
-        input_hashes = compute_tdr_input_hashes(inpath, mysetup)
-        save_tdr_hash_file(joinpath(inpath, TimeDomainReductionFolder), input_hashes)
+        write_tdr_input_hashes(inpath, settings_path, mysetup)
     end
 
     return Dict("OutputDF" => FinalOutputData,
