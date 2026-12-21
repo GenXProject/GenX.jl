@@ -120,7 +120,7 @@ end
         GenX.load_inputs(settings, case)
     end
     # No warning when the line cannot be expanded
-    set_line_column!(case, "Line_Max_Reinforcement_MW", [-1.0, 2000.0])
+    set_line_column!(case, "Line_Max_Stage_Reinforcement_MW", [-1.0, 2000.0])
     @test_logs min_level=Logging.Warn quiet(() -> GenX.load_inputs(settings, case))
 end
 
@@ -386,7 +386,7 @@ function write_multistage_case(dir::AbstractString; reverse_by_stage = [MS_REV, 
         write_two_zone_inputs(joinpath(dir, "inputs_p$p"); demand,
             network = vcat(["Line_Max_Flow_MW" => MS_FWD,
                     "Line_Max_Flow_Reverse_MW" => reverse_by_stage[p],
-                    "Line_Max_Reinforcement_MW" => 500,
+                    "Line_Max_Stage_Reinforcement_MW" => 500,
                     "Line_Reinforcement_Cost_per_MWyr" => 1000,
                     "Line_Max_Flow_Possible_MW" => possible_by_stage[p],
                     "Capital_Recovery_Period" => 20], extra_network))

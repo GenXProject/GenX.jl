@@ -14,7 +14,7 @@ A blank cell, or a missing column, means the reverse value is the same as the fo
 | 1: MA to CT | 2950 | 1500 (CT to MA) | 1.23% | blank, so 1.23% |
 | 2: MA to ME | 2000 | 2500 (ME to MA) | 1.97% | 2.5% |
 
-Transmission expansion is symmetric: each MW added with `Line_Max_Reinforcement_MW` and `Line_Reinforcement_Cost_per_MWyr` increases the capacity by 1 MW in both directions and is paid for once. The difference between the two directions therefore stays the same after expansion.
+Transmission expansion is symmetric: each MW added with `Line_Max_Stage_Reinforcement_MW` and `Line_Reinforcement_Cost_per_MWyr` increases the capacity by 1 MW in both directions and is paid for once. The difference between the two directions therefore stays the same after expansion.
 
 To run the model, first navigate to the example directory:
 
