@@ -4,6 +4,7 @@ import GenX
 import Test
 import YAML
 import SHA
+import CSV, DataFrames
 using Logging
 
 const TDR_CASE = joinpath(@__DIR__, "TDR")
@@ -139,6 +140,43 @@ Test.@testset "Single-stage reuse of time domain reduced files" begin
 
         rm(joinpath(tdr_path, HASH_FILE))
         Test.@test !reuse()                                  # no record of the inputs
+    end
+end
+
+Test.@testset "Clustering again reads the changed inputs, not the old reduced files" begin
+    # The time domain reduced files of the first clustering are still in place when the
+    # inputs change and are clustered again: they must not be read as the inputs.
+    mktempdir() do dir
+        case = copy_tdr_case(dir)
+        setup = tdr_case_setup()
+        cluster() = quiet(() -> GenX.cluster_inputs(case, case, setup, random = false))
+        tdr_path = joinpath(case, setup["TimeDomainReductionFolder"])
+        read_tdr(file) = CSV.read(joinpath(tdr_path, file), DataFrames.DataFrame)
+
+        cluster()
+        demand_before = read_tdr("Demand_data.csv")
+        period_map_before = read_tdr("Period_map.csv")
+
+        # Doubling every demand column leaves the standardized profiles, and so the
+        # clustering, unchanged: only the reduced demand doubles.
+        demand_file = joinpath(case, "system", "Demand_data.csv")
+        demand = CSV.read(demand_file, DataFrames.DataFrame)
+        demand_columns = names(demand, r"^Demand_MW_z")
+        Test.@test !isempty(demand_columns)
+        for column in demand_columns
+            demand[!, column] .*= 2
+        end
+        CSV.write(demand_file, demand)
+        Test.@test !quiet(() -> GenX.reuse_time_domain_reduced_files(case, case, setup))
+        cluster()
+
+        # Every period of the full time series is mapped, not only the earlier representatives
+        Test.@test read_tdr("Period_map.csv") == period_map_before
+        demand_after = read_tdr("Demand_data.csv")
+        for column in demand_columns
+            after, before = demand_after[!, column], demand_before[!, column]
+            Test.@test length(after) == length(before) && after ≈ 2 .* before
+        end
     end
 end
 

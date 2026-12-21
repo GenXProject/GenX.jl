@@ -778,6 +778,9 @@ function cluster_inputs(inpath,
     mysetup_local = copy(mysetup)
     # If ParameterScale =1 then make it zero, since clustered inputs will be scaled prior to generating model
     mysetup_local["ParameterScale"] = 0  # Performing cluster and report outputs in user-provided units
+    # Read the full time series from the system folder, not the time domain reduced files of an
+    # earlier clustering, which are still in place when changed inputs are clustered again
+    mysetup_local["TimeDomainReduction"] = 0
 
     # Define another local version of setup such that Multi-Stage Non-Concatentation TDR can iteratively read in the raw data
     mysetup_MS = copy(mysetup)
