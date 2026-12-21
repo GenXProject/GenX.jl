@@ -67,6 +67,7 @@ RecursiveArrayTools. NearestNeighbors is still installed through Clustering, and
 is no longer capped by GenX's compat bounds.
 
 ### Fixed
+- Time domain reduction of multi-stage cases with `MultiStageConcatenate: 1` no longer fails with a `MethodError` from `get_demand_dataframe` when writing each stage's `Demand_data.csv`.
 - Quadratic transmission losses (`Trans_Loss_Segments` ≥ 2) no longer fail with a `MethodError` when computing the loss coefficient, which squared the `kV` vector with `^` rather than `.^`.
 - `Network.csv` values outside their valid range now give a warning that names the column and lines: a negative `Line_Max_Flow_MW`, or a `Line_Loss_Percentage` outside [0, 1) (it is a fraction, so a value of 1 or more is most likely a percentage). These files previously loaded with no message, and still load.
 - The input guide now gives the column names that quadratic transmission losses read, `Line_Resistance_Ohms` and `Line_Voltage_kV`, rather than `Ohms` and `kV`.

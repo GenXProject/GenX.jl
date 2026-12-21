@@ -1358,8 +1358,7 @@ function cluster_inputs(inpath,
                 # Save output data to stage-specific locations
                 ### TDR_Results/Demand_data_clustered.csv
                 demand_in = get_demand_dataframe(
-                    joinpath(inpath, "inputs", "inputs_p$per"),
-                    mysetup["SystemFolder"])
+                    joinpath(inpath, "inputs", "inputs_p$per", mysetup["SystemFolder"]))
                 demand_in[!, :Sub_Weights] = demand_in[!, :Sub_Weights] * 1.0
                 demand_in[1:length(Stage_Weights[per]), :Sub_Weights] .= Stage_Weights[per]
                 demand_in[!, :Rep_Periods][1] = length(Stage_Weights[per])

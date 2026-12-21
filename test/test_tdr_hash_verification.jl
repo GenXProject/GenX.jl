@@ -142,7 +142,7 @@ Test.@testset "Single-stage reuse of time domain reduced files" begin
     end
 end
 
-Test.@testset "Multi-stage reuse of time domain reduced files (MultiStageConcatenate = $concatenate)" for concatenate in (0,)
+Test.@testset "Multi-stage reuse of time domain reduced files (MultiStageConcatenate = $concatenate)" for concatenate in (0, 1)
     mktempdir() do dir
         case = joinpath(dir, "case")
         cp(MULTISTAGE_CASE, case)
