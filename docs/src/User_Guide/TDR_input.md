@@ -33,6 +33,16 @@ When GenX performs time domain reduction, it records a SHA-256 hash of each inpu
 - `time_domain_reduction_settings.yml`
 - the time series in the system folder: `Demand_data.csv` (or `Load_data.csv`), `Generators_variability.csv` and `Fuels_data.csv`, and, if present, `Vre_and_stor_solar_variability.csv`, `Vre_and_stor_wind_variability.csv`, `Hourly_matching_requirement.csv`, `Market_price.csv` and `Market_emissions.csv`
 
-When the case is run again, GenX reuses the time domain reduced files only if every input still has the hash recorded for it. If an input was changed, added or removed, or if the folder has no `tdr_input_hashes.yml` (for example because it was created by an earlier version of GenX), GenX prints the reason and performs time domain reduction again, overwriting the files in the folder. In a multi-stage case, the inputs of every stage are checked, and a change to any stage clusters the time series again.
+On later runs, GenX decides whether to reuse the time domain reduced files:
 
-Other inputs, such as the resource files and `genx_settings.yml`, are not checked. If you change a setting that changes which reduced files are needed, such as enabling `HourlyMatchingRequirement` or `Markets`, delete the `TimeDomainReductionFolder` before running the case. Deleting the folder also forces time domain reduction to run again.
+- If the `TimeDomainReductionFolder` does not exist, or lacks the reduced `Demand_data.csv`, `Generators_variability.csv` or `Fuels_data.csv`, GenX performs time domain reduction.
+- If the folder exists but has no `tdr_input_hashes.yml`, for example because it was created by an earlier version of GenX, GenX performs time domain reduction again.
+- If the folder and `tdr_input_hashes.yml` exist, GenX compares the recorded hashes with the current inputs:
+  - If every hash matches, GenX reuses the time domain reduced files.
+  - If an input was changed, added or removed, GenX prints which inputs changed and performs time domain reduction again, overwriting the files in the folder.
+
+In a multi-stage case, the inputs of every stage are checked, and a change to any stage clusters the time series again.
+
+This check is automatic and needs no settings. To force time domain reduction to run again, delete the `TimeDomainReductionFolder`.
+
+Other inputs, such as the resource files and `genx_settings.yml`, are not checked. If you change a setting that changes which reduced files are needed, such as enabling `HourlyMatchingRequirement` or `Markets`, delete the `TimeDomainReductionFolder` before running the case.
