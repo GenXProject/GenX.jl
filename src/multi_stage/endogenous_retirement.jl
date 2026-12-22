@@ -192,7 +192,7 @@ In other words, it is the largest index $r \in \{1, ..., (p-1)\}$ such that:
 \sum^p_{t=r+1}StageLength_{t} \leq LifeTime_{y}
 \end{aligned}
 ```
-Builds and retirements are tracked in model power units, using the committed unit size in the stage where each decision is made.
+Builds and retirements are tracked in model power units, using the unit size in the stage where each decision is made for unit commitment and discrete-build resources.
 """
 function endogenous_retirement_discharge!(EP::Model,
         inputs::Dict,
@@ -206,7 +206,9 @@ function endogenous_retirement_discharge!(EP::Model,
     NEW_CAP = inputs["NEW_CAP"] # Set of all resources eligible for new capacity
     RET_CAP = inputs["RET_CAP"] # Set of all resources eligible for capacity retirements
     COMMIT = inputs["COMMIT"] # Set of all resources eligible for unit commitment
-    capacity_per_unit(y) = y in COMMIT ? cap_size(gen[y]) : 1
+    # Resources whose capacity decisions are in units of Cap_Size (same set as in investment_discharge!)
+    CAP_SIZE_SCALED = union(COMMIT, inputs["NEW_CAP_DISCRETE_BUILD"])
+    capacity_per_unit(y) = y in CAP_SIZE_SCALED ? cap_size(gen[y]) : 1
 
     ### Variables ###
 

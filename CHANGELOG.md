@@ -107,7 +107,8 @@ is no longer capped by GenX's compat bounds.
 by opening `/dev/null`, which only exists on Linux and macOS. It now uses
 Julia's `devnull`.
 - Track multi-stage discharge capacity builds and retirements in MW instead of units, fixing infeasibilities
-and under-retirement when committed unit sizes change between stages (#912).
+and under-retirement when committed unit sizes change between stages (#912). Discrete-build resources
+outside unit commitment are converted from units to MW too.
 - Link VRE-storage AC/DC charge and discharge retirement decisions to multi-stage retirement tracking.
 
 ### Deprecated

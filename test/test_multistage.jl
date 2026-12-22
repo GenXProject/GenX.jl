@@ -194,7 +194,7 @@ test_update_cumulative_min_ret!()
         resource = GenX.Thermal(Dict(:id => 1, :cap_size => unit_size,
             :lifetime => 10, :cum_min_retired_cap_mw => 200))
         inputs = Dict{String, Any}("RESOURCES" => [resource], "COMMIT" => [1],
-            "RET_CAP" => [1], "NEW_CAP" => [1])
+            "NEW_CAP_DISCRETE_BUILD" => Int[], "RET_CAP" => [1], "NEW_CAP" => [1])
         model = Model(HiGHS.Optimizer)
         set_silent(model)
         @variable(model, vCAP[1:1] >= 0)
@@ -226,6 +226,29 @@ test_update_cumulative_min_ret!()
     optimize!(uneven_stage)
     @test termination_status(uneven_stage) == JuMP.MOI.OPTIMAL
     @test 60 * value(uneven_stage[:vRETCAP][1]) ≈ 100
+end
+
+@testset "Retirement of discrete-build resources without unit commitment" begin
+    # A 200 MW minimum needs two 100 MW units, in MW (scale 1) or GW (scale 1000)
+    for scale in (1, 1000)
+        resource = GenX.Vre(Dict(:id => 1, :cap_size => 100 / scale, :lifetime => 30,
+            :discrete_build => 1, :cum_min_retired_cap_mw => 200 / scale))
+        inputs = Dict{String, Any}("RESOURCES" => [resource], "COMMIT" => Int[],
+            "NEW_CAP_DISCRETE_BUILD" => [1], "RET_CAP" => [1], "NEW_CAP" => [1])
+        model = Model(HiGHS.Optimizer)
+        set_silent(model)
+        @variable(model, vCAP[1:1] >= 0, Int)
+        @variable(model, 0 <= vRETCAP[1:1] <= 3, Int)
+        redirect_stdout(devnull) do
+            GenX.endogenous_retirement_discharge!(model, inputs, 2, 1, [10, 10])
+        end
+        @objective(model, Min, vRETCAP[1])
+        optimize!(model)
+        @test termination_status(model) == JuMP.MOI.OPTIMAL
+        if termination_status(model) == JuMP.MOI.OPTIMAL
+            @test value(model[:vRETCAP][1]) ≈ 2
+        end
+    end
 end
 
 function test_can_retire_validation()
