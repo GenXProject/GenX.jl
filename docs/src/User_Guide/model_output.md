@@ -62,6 +62,7 @@ Reports optimal values of investment variables (except StartCap, which is an inp
 | RetCap |Retired power capacity of each resource type in each zone |MW |
 | NewCap |Installed capacity of each resource type in each zone |MW|
 | EndCap| Total power capacity of each resource type in each zone |MW |
+| CapacityConstraintDual |Reduction in objective cost per additional MW of allowed capacity for the resource. Reported as zero if the resource has no maximum capacity constraint or the solver provides no duals. |USD/MW |
 | StartEnergyCap |Initial energy capacity of each resource type in each zone; this is an input and applies only to storage tech.| MWh |
 | RetEnergyCap |Retired energy capacity of each resource type in each zone; applies only to storage tech. |MWh |
 | NewEnergyCap| Installed energy capacity of each resource type in each zone; applies only to storage tech. |MWh |
