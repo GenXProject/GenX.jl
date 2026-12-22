@@ -106,6 +106,8 @@ is no longer capped by GenX's compat bounds.
 - The Method of Morris failed on Windows with a `SystemError`: it silenced each solve
 by opening `/dev/null`, which only exists on Linux and macOS. It now uses
 Julia's `devnull`.
+- Track multi-stage discharge capacity builds and retirements in MW instead of units, fixing infeasibilities
+and under-retirement when committed unit sizes change between stages (#912).
 - Link VRE-storage AC/DC charge and discharge retirement decisions to multi-stage retirement tracking.
 
 ### Deprecated

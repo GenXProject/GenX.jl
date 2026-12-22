@@ -192,6 +192,7 @@ In other words, it is the largest index $r \in \{1, ..., (p-1)\}$ such that:
 \sum^p_{t=r+1}StageLength_{t} \leq LifeTime_{y}
 \end{aligned}
 ```
+Builds and retirements are tracked in model power units, using the committed unit size in the stage where each decision is made.
 """
 function endogenous_retirement_discharge!(EP::Model,
         inputs::Dict,
@@ -205,6 +206,7 @@ function endogenous_retirement_discharge!(EP::Model,
     NEW_CAP = inputs["NEW_CAP"] # Set of all resources eligible for new capacity
     RET_CAP = inputs["RET_CAP"] # Set of all resources eligible for capacity retirements
     COMMIT = inputs["COMMIT"] # Set of all resources eligible for unit commitment
+    capacity_per_unit(y) = y in COMMIT ? cap_size(gen[y]) : 1
 
     ### Variables ###
 
@@ -236,22 +238,19 @@ function endogenous_retirement_discharge!(EP::Model,
         eNewCapTrack[y in RET_CAP],
         sum(EP[:vCAPTRACK][y, p]
         for p in 1:get_retirement_stage(cur_stage, Int(floor(lifetime(gen[y]))), stage_lens)))
-    @expression(EP, eMinRetCapTrack[y in RET_CAP],
-        if y in COMMIT
-            cum_min_retired_cap_mw(gen[y]) / cap_size(gen[y])
-        else
-            cum_min_retired_cap_mw(gen[y])
-        end)
+    @expression(EP, eMinRetCapTrack[y in RET_CAP], cum_min_retired_cap_mw(gen[y]))
 
     ### Constraints ###
 
     # Keep track of newly built capacity from previous stages
-    @constraint(EP, cCapTrackNew[y in RET_CAP], eNewCap[y]==vCAPTRACK[y, cur_stage])
+    @constraint(EP, cCapTrackNew[y in RET_CAP],
+        capacity_per_unit(y) * eNewCap[y]==vCAPTRACK[y, cur_stage])
     # The RHS of this constraint will be updated in the forward pass
     @constraint(EP, cCapTrack[y in RET_CAP, p = 1:(cur_stage - 1)], vCAPTRACK[y, p]==0)
 
     # Keep track of retired capacity from previous stages
-    @constraint(EP, cRetCapTrackNew[y in RET_CAP], eRetCap[y]==vRETCAPTRACK[y, cur_stage])
+    @constraint(EP, cRetCapTrackNew[y in RET_CAP],
+        capacity_per_unit(y) * eRetCap[y]==vRETCAPTRACK[y, cur_stage])
     # The RHS of this constraint will be updated in the forward pass
     @constraint(EP,
         cRetCapTrack[y in RET_CAP, p = 1:(cur_stage - 1)],
@@ -271,7 +270,7 @@ function endogenous_retirement_discharge!(EP::Model,
 
     @expression(EP, eLifetimeRetRHS[y in RET_CAP],
         if y in RETROFIT_WITH_SLACK
-            eRetCapTrack[y] + vslack_lifetime[y]
+            eRetCapTrack[y] + capacity_per_unit(y) * vslack_lifetime[y]
         else
             eRetCapTrack[y]
         end)

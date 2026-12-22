@@ -189,6 +189,45 @@ end
 
 test_update_cumulative_min_ret!()
 
+@testset "Retirement with changing committed unit sizes" begin
+    function retirement_stage(stage, unit_size)
+        resource = GenX.Thermal(Dict(:id => 1, :cap_size => unit_size,
+            :lifetime => 10, :cum_min_retired_cap_mw => 200))
+        inputs = Dict{String, Any}("RESOURCES" => [resource], "COMMIT" => [1],
+            "RET_CAP" => [1], "NEW_CAP" => [1])
+        model = Model(HiGHS.Optimizer)
+        set_silent(model)
+        @variable(model, vCAP[1:1] >= 0)
+        @variable(model, 0 <= vRETCAP[1:1] <= 2)
+        GenX.endogenous_retirement_discharge!(model, inputs, 2, stage, [10, 10])
+        @objective(model, Min, vRETCAP[1])
+        return model
+    end
+
+    # Two 100 MW retirements meet the minimum; one new 100 MW unit is built.
+    first_stage = retirement_stage(1, 100)
+    fix(first_stage[:vCAP][1], 1; force = true)
+    optimize!(first_stage)
+    @test termination_status(first_stage) == JuMP.MOI.OPTIMAL
+    @test value(first_stage[:vRETCAP][1]) ≈ 2
+
+    # Only the expired build remains to be retired: two 50 MW units, not three.
+    second_stage = retirement_stage(2, 50)
+    fix(second_stage[:vCAP][1], 0; force = true)
+    GenX.fix_capacity_tracking(first_stage, second_stage, Dict(:vCAPTRACK => :cCapTrack), 2)
+    optimize!(second_stage)
+    @test termination_status(second_stage) == JuMP.MOI.OPTIMAL
+    @test value(second_stage[:vRETCAP][1]) ≈ 2
+
+    # Unit sizes that do not divide evenly: all 100 MW must retire, not one 60 MW unit.
+    uneven_stage = retirement_stage(2, 60)
+    fix(uneven_stage[:vCAP][1], 0; force = true)
+    GenX.fix_capacity_tracking(first_stage, uneven_stage, Dict(:vCAPTRACK => :cCapTrack), 2)
+    optimize!(uneven_stage)
+    @test termination_status(uneven_stage) == JuMP.MOI.OPTIMAL
+    @test 60 * value(uneven_stage[:vRETCAP][1]) ≈ 100
+end
+
 function test_can_retire_validation()
     @testset "No resources switch from can_retire = 0 to can_retire = 1" begin
         inputs = Dict{Int, Dict}()
