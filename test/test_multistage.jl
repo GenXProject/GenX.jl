@@ -752,4 +752,51 @@ end
 
 test_convergence_warning()
 
+@testset "VRE-storage charge/discharge retirement tracking" begin
+    # (function suffix, input set suffix, capacity variable suffix)
+    for (func, set, var) in [("discharge_dc", "DISCHARGE_DC", "DISCHARGE_DC"),
+        ("charge_dc", "CHARGE_DC", "CHARGE_DC"),
+        ("discharge_ac", "DISCHARGE_AC", "DISCHARGE_AC"),
+        ("charge_ac", "CHARGE_AC", "CHARGE_AC")]
+        retirement! = getfield(GenX, Symbol("endogenous_retirement_vre_stor_", func, "!"))
+        track = replace(var, "_" => "")
+        track_suffix = replace(titlecase(replace(var, "_" => " ")),
+            " Dc" => "DC", " Ac" => "AC")
+        retcap = Symbol("vRETCAP", var)
+
+        function retirement_stage(stage, cum_min_ret)
+            resource = GenX.VreStorage(Dict(:id => 1, :lifetime => 30,
+                Symbol("cum_min_retired_cap_", func, "_mw") => cum_min_ret))
+            inputs = Dict{String, Any}("RESOURCES" => [resource],
+                "NEW_CAP_" * set => Int[], "RET_CAP_" * set => [1])
+            model = Model(HiGHS.Optimizer)
+            set_silent(model)
+            model[retcap] = @variable(model, [1:1], lower_bound=0, upper_bound=200)
+            redirect_stdout(devnull) do
+                retirement!(model, inputs, 2, stage, [10, 10])
+            end
+            @objective(model, Min, model[retcap][1])
+            return model
+        end
+
+        @testset "$func" begin
+            # The minimum must be met by actual retirements, not only by the tracker.
+            first_stage = retirement_stage(1, 100)
+            optimize!(first_stage)
+            @test termination_status(first_stage) == JuMP.MOI.OPTIMAL
+            @test value(first_stage[retcap][1]) ≈ 100
+
+            # Stage 1 retirements count towards the cumulative minimum in stage 2.
+            second_stage = retirement_stage(2, 150)
+            GenX.fix_capacity_tracking(first_stage, second_stage,
+                Dict(Symbol("vCAPTRACK", track) => Symbol("cCapTrack", track_suffix)), 2)
+            optimize!(second_stage)
+            @test termination_status(second_stage) == JuMP.MOI.OPTIMAL
+            if termination_status(second_stage) == JuMP.MOI.OPTIMAL
+                @test value(second_stage[retcap][1]) ≈ 50
+            end
+        end
+    end
+end
+
 end # module TestMultiStage

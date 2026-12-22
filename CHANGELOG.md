@@ -106,6 +106,7 @@ is no longer capped by GenX's compat bounds.
 - The Method of Morris failed on Windows with a `SystemError`: it silenced each solve
 by opening `/dev/null`, which only exists on Linux and macOS. It now uses
 Julia's `devnull`.
+- Link VRE-storage AC/DC charge and discharge retirement decisions to multi-stage retirement tracking.
 
 ### Deprecated
 - The `Min_Power` column of `Hydro.csv` and `min_power(r::Hydro)` are deprecated in favour of `Min_Flow` and `min_flow(r::Hydro)`, since the value is a minimum outflow (generation plus spillage). `Min_Power` is still read when `Min_Flow` is absent (#864).

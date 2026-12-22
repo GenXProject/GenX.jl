@@ -789,7 +789,7 @@ function endogenous_retirement_vre_stor_discharge_dc!(EP::Model,
     # Keep track of retired capacity from previous stages
     @constraint(EP,
         cRetCapTrackNewDischargeDC[y in RET_CAP_DISCHARGE_DC],
-        eRetCapTrackDischargeDC[y]==vRETCAPTRACKDISCHARGEDC[y, cur_stage])
+        eRetCapDischargeDC[y]==vRETCAPTRACKDISCHARGEDC[y, cur_stage])
     # The RHS of this constraint will be updated in the forward pass
     @constraint(EP,
         cRetCapTrackDischargeDC[y in RET_CAP_DISCHARGE_DC, p = 1:(cur_stage - 1)],
@@ -855,7 +855,7 @@ function endogenous_retirement_vre_stor_charge_dc!(EP::Model,
     # Keep track of retired capacity from previous stages
     @constraint(EP,
         cRetCapTrackNewChargeDC[y in RET_CAP_CHARGE_DC],
-        eRetCapTrackChargeDC[y]==vRETCAPTRACKCHARGEDC[y, cur_stage])
+        eRetCapChargeDC[y]==vRETCAPTRACKCHARGEDC[y, cur_stage])
     # The RHS of this constraint will be updated in the forward pass
     @constraint(EP,
         cRetCapTrackChargeDC[y in RET_CAP_CHARGE_DC, p = 1:(cur_stage - 1)],
@@ -922,7 +922,7 @@ function endogenous_retirement_vre_stor_discharge_ac!(EP::Model,
     # Keep track of retired capacity from previous stages
     @constraint(EP,
         cRetCapTrackNewDischargeAC[y in RET_CAP_DISCHARGE_AC],
-        eRetCapTrackDischargeAC[y]==vRETCAPTRACKDISCHARGEAC[y, cur_stage])
+        eRetCapDischargeAC[y]==vRETCAPTRACKDISCHARGEAC[y, cur_stage])
     # The RHS of this constraint will be updated in the forward pass
     @constraint(EP,
         cRetCapTrackDischargeAC[y in RET_CAP_DISCHARGE_AC, p = 1:(cur_stage - 1)],
@@ -988,7 +988,7 @@ function endogenous_retirement_vre_stor_charge_ac!(EP::Model,
     # Keep track of retired capacity from previous stages
     @constraint(EP,
         cRetCapTrackNewChargeAC[y in RET_CAP_CHARGE_AC],
-        eRetCapTrackChargeAC[y]==vRETCAPTRACKCHARGEAC[y, cur_stage])
+        eRetCapChargeAC[y]==vRETCAPTRACKCHARGEAC[y, cur_stage])
     # The RHS of this constraint will be updated in the forward pass
     @constraint(EP,
         cRetCapTrackChargeAC[y in RET_CAP_CHARGE_AC, p = 1:(cur_stage - 1)],
