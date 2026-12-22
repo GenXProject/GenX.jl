@@ -778,6 +778,9 @@ function cluster_inputs(inpath,
     mysetup_local = copy(mysetup)
     # If ParameterScale =1 then make it zero, since clustered inputs will be scaled prior to generating model
     mysetup_local["ParameterScale"] = 0  # Performing cluster and report outputs in user-provided units
+    # Read the full time series from the system folder, not the time domain reduced files of an
+    # earlier clustering, which are still in place when changed inputs are clustered again
+    mysetup_local["TimeDomainReduction"] = 0
 
     # Define another local version of setup such that Multi-Stage Non-Concatentation TDR can iteratively read in the raw data
     mysetup_MS = copy(mysetup)
@@ -1373,8 +1376,7 @@ function cluster_inputs(inpath,
                 # Save output data to stage-specific locations
                 ### TDR_Results/Demand_data_clustered.csv
                 demand_in = get_demand_dataframe(
-                    joinpath(inpath, "inputs", "inputs_p$per"),
-                    mysetup["SystemFolder"])
+                    joinpath(inpath, "inputs", "inputs_p$per", mysetup["SystemFolder"]))
                 demand_in[!, :Sub_Weights] = demand_in[!, :Sub_Weights] * 1.0
                 demand_in[1:length(Stage_Weights[per]), :Sub_Weights] .= Stage_Weights[per]
                 demand_in[!, :Rep_Periods][1] = length(Stage_Weights[per])
@@ -1513,6 +1515,13 @@ function cluster_inputs(inpath,
                 end
                 YAML.write_file(joinpath(inpath, "inputs", Stage_Outfiles[per]["YAML"]),
                     myTDRsetup)
+
+                ### TDR_Results/tdr_input_hashes.yml
+                if v
+                    println("Writing hashes of the inputs...")
+                end
+                write_tdr_input_hashes(joinpath(inpath, "inputs", "inputs_p$per"),
+                    settings_path, mysetup)
             end
 
         else
@@ -1692,6 +1701,13 @@ function cluster_inputs(inpath,
             YAML.write_file(
                 joinpath(inpath, "inputs", input_stage_directory, YAML_Outfile),
                 myTDRsetup)
+
+            ### TDR_Results/tdr_input_hashes.yml
+            if v
+                println("Writing hashes of the inputs...")
+            end
+            write_tdr_input_hashes(joinpath(inpath, "inputs", input_stage_directory),
+                settings_path, mysetup)
         end
     else
         if v
@@ -1829,6 +1845,12 @@ function cluster_inputs(inpath,
             println("Writing .yml settings...")
         end
         YAML.write_file(joinpath(inpath, YAML_Outfile), myTDRsetup)
+
+        ### TDR_Results/tdr_input_hashes.yml
+        if v
+            println("Writing hashes of the inputs...")
+        end
+        write_tdr_input_hashes(inpath, settings_path, mysetup)
     end
 
     return Dict("OutputDF" => FinalOutputData,

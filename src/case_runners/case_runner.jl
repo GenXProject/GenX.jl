@@ -82,10 +82,9 @@ function run_genx_case_simple!(case::AbstractString, mysetup::Dict, optimizer::A
 
     ### Cluster time series inputs if necessary and if specified by the user
     if mysetup["TimeDomainReduction"] == 1
-        TDRpath = joinpath(case, mysetup["TimeDomainReductionFolder"])
         system_path = joinpath(case, mysetup["SystemFolder"])
         prevent_doubled_timedomainreduction(system_path)
-        if !time_domain_reduced_files_exist(TDRpath)
+        if !reuse_time_domain_reduced_files(case, settings_path, mysetup)
             println("Clustering Time Series Data (Grouped)...")
             cluster_inputs(case, settings_path, mysetup)
         else
@@ -147,10 +146,9 @@ function run_genx_case_multistage!(case::AbstractString, mysetup::Dict, optimize
         TDRSettingsDict = YAML.load(open(tdr_settings))
 
         first_stage_path = joinpath(case, "inputs", "inputs_p1")
-        TDRpath = joinpath(first_stage_path, mysetup["TimeDomainReductionFolder"])
         system_path = joinpath(first_stage_path, mysetup["SystemFolder"])
         prevent_doubled_timedomainreduction(system_path)
-        if !time_domain_reduced_files_exist(TDRpath)
+        if !reuse_time_domain_reduced_files(case, settings_path, mysetup)
             if (mysetup["MultiStage"] == 1) &&
                (TDRSettingsDict["MultiStageConcatenate"] == 0)
                 println("Clustering Time Series Data (Individually)...")
@@ -274,10 +272,9 @@ function run_genx_case_multistage_benders!(case::AbstractString, mysetup::Dict, 
         TDRSettingsDict = YAML.load(open(tdr_settings))
 
         first_stage_path = joinpath(case, "inputs", "inputs_p1")
-        TDRpath = joinpath(first_stage_path, mysetup["TimeDomainReductionFolder"])
         system_path = joinpath(first_stage_path, mysetup["SystemFolder"])
         prevent_doubled_timedomainreduction(system_path)
-        if !time_domain_reduced_files_exist(TDRpath)
+        if !reuse_time_domain_reduced_files(case, settings_path, mysetup)
             if TDRSettingsDict["MultiStageConcatenate"] == 0
                 println("Clustering Time Series Data (Individually)...")
                 for stage_id in 1:num_stages
@@ -352,10 +349,9 @@ function run_genx_case_benders!(case::AbstractString, mysetup::Dict, optimizer::
     settings_path = get_settings_path(case)    
     ### Cluster time series inputs if necessary and if specified by the user
     if mysetup["TimeDomainReduction"] == 1
-        TDRpath = joinpath(case, mysetup["TimeDomainReductionFolder"])
         system_path = joinpath(case, mysetup["SystemFolder"])
         prevent_doubled_timedomainreduction(system_path)
-        if !time_domain_reduced_files_exist(TDRpath)
+        if !reuse_time_domain_reduced_files(case, settings_path, mysetup)
             println("Clustering Time Series Data (Grouped)...")
             cluster_inputs(case, settings_path, mysetup)
         else
