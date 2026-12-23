@@ -110,6 +110,7 @@ Julia's `devnull`.
 and under-retirement when committed unit sizes change between stages (#912). Discrete-build resources
 outside unit commitment are converted from units to MW too.
 - Link VRE-storage AC/DC charge and discharge retirement decisions to multi-stage retirement tracking.
+- Fix model construction with thermal resources when operational reserves are enabled and unit commitment is disabled (#906).
 
 ### Deprecated
 - The `Min_Power` column of `Hydro.csv` and `min_power(r::Hydro)` are deprecated in favour of `Min_Flow` and `min_flow(r::Hydro)`, since the value is a minimum outflow (generation plus spillage). `Min_Power` is still read when `Min_Flow` is absent (#864).
