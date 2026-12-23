@@ -139,4 +139,18 @@ end
 @test value(EP_slack[:eTotalCMaxCapSlack]) > 0
 test_costs_self_consistent(EP_slack, inputs_slack, policies_slack_setup)
 
+@testset "Operational reserves without unit commitment" begin
+    settings = GenX.default_settings()
+    settings["UCommit"] = 0
+    settings["OperationalReserves"] = 1
+    reserve_inputs = @warn_error_logger load_inputs(settings, test_path)
+    @test reserve_inputs["COMMIT"] isa Vector{Int}
+    @test isempty(reserve_inputs["COMMIT"])
+    @test reserve_inputs["THERM_NO_COMMIT"] == reserve_inputs["THERM_ALL"]
+
+    model = @warn_error_logger generate_model(settings, reserve_inputs,
+        optimizer_with_attributes(HiGHS.Optimizer))
+    @test length(model[:cRsvReq]) == reserve_inputs["T"]
+end
+
 end # module TestThreeZones

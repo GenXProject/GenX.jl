@@ -68,6 +68,7 @@ RecursiveArrayTools. NearestNeighbors is still installed through Clustering, and
 is no longer capped by GenX's compat bounds.
 
 ### Fixed
+- Writing `capacity.csv` no longer fails for MIP runs with solvers that provide no duals (e.g. Gurobi's `Unable to retrieve attribute 'Pi'`). `CapacityConstraintDual` is reported as zero in that case (#897).
 - With `NetworkExpansion: 0`, `Discrete_Build` in `Network.csv` is now ignored and each corridor stays one fixed line. Previously, with `DiscreteInvestments: 1`, discrete corridors were still split into extra 0 MW lines that nothing marked as buildable; under DC-OPF these pinned the corridor's angle difference to zero and could make a no-build baseline infeasible.
 - Multi-stage runs (`MultiStage: 1`) with any `Discrete_Build = 1` transmission line now stop with an error. That combination is not yet supported: `Line_Max_Flow_Possible_MW` capped each split row instead of the corridor's total, and discrete candidates also received a continuous build variable.
 - Time domain reduction of multi-stage cases with `MultiStageConcatenate: 1` no longer fails with a `MethodError` from `get_demand_dataframe` when writing each stage's `Demand_data.csv`.
@@ -112,6 +113,7 @@ outside unit commitment are converted from units to MW too.
 - Link VRE-storage AC/DC charge and discharge retirement decisions to multi-stage retirement tracking.
 - Multi-stage runs no longer lose the capacity a resource built in earlier stages when `New_Build` and `Can_Retire` are both 0 in a later stage, in myopic and perfect-foresight runs, with or without Benders. If the resource could build `Max_Cap_MW` capacity or retire, all its capacities are carried over, including components it cannot build. A resource that could only build another component, such as the energy capacity of a battery with `Max_Cap_MW = 0`, now keeps what it built of that component, whether or not `New_Build` is later set to 0; its other capacities still follow each stage's input files. **Results may change:** for capacity that is now carried over, the existing capacity in later stages' input files (e.g. `Existing_Cap_MW`) is ignored (#916).
 - Multi-stage runs now stop with an error if the stages do not list the same resources in the same order. Capacity is carried between stages by row order, so a different order silently gave one resource's capacity to another. Cases that rename a resource between stages need the same name in every stage.
+- Fix model construction with thermal resources when operational reserves are enabled and unit commitment is disabled (#906).
 
 ### Deprecated
 - The `Min_Power` column of `Hydro.csv` and `min_power(r::Hydro)` are deprecated in favour of `Min_Flow` and `min_flow(r::Hydro)`, since the value is a minimum outflow (generation plus spillage). `Min_Power` is still read when `Min_Flow` is absent (#864).
