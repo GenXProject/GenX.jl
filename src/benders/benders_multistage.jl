@@ -126,6 +126,7 @@ function run_myopic_multistage_benders(outpath::AbstractString, inputs_d::Dict, 
 
 	num_stages = settings_d["NumStages"]
 	validate_transmission_multistage(setup, inputs_d)
+	validate_resource_order_multistage(inputs_d, num_stages)
 	start_cap_d, cap_track_d = configure_ddp_dicts(setup, inputs_d[1])
 	linked_resources = tracked_capacity_resources(inputs_d, num_stages)
 
@@ -242,6 +243,7 @@ stages of one model. `stage_objects[t]` holds the objects of stage ``t`` by name
 """
 function link_stages!(stage_objects::Vector, setup::Dict, inputs_d::Dict)
 	validate_transmission_multistage(setup, inputs_d)
+	validate_resource_order_multistage(inputs_d, length(stage_objects))
 	start_cap_d, cap_track_d = configure_ddp_dicts(setup, inputs_d[1])
 	linked_resources = tracked_capacity_resources(inputs_d, length(stage_objects))
 

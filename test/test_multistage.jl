@@ -231,6 +231,44 @@ end
     end
 end
 
+@testset "Discharge-only battery keeps all its capacity, New_Build = $new_build" for new_build in ((1, 1, 1), (1, 0, 0))
+    # A battery that can build discharge capacity is carried over whole, so a later change to its
+    # existing energy capacity in the input files is ignored, even though it cannot build energy.
+    mktempdir() do tmp
+        case = make_frozen_vre_case(joinpath(tmp, "case"))
+        for t in 1:3
+            edit_resource!(case, t, "Storage.csv", "battery", :New_Build => new_build[t],
+                :Can_Retire => 0, :Existing_Cap_MW => 500, :Min_Cap_MW => t == 1 ? 600 : 0,
+                :Existing_Cap_MWh => t == 1 ? 2000 : 3000, :Max_Cap_MWh => 0)
+        end
+        setup = deepcopy(genx_setup)
+        setup["MultiStageSettingsDict"]["Myopic"] = 1
+        EP, inputs, _ = redirect_stdout(devnull) do
+            run_genx_case_testing(case, setup)
+        end
+        battery = findfirst(==("battery"), inputs[1]["RESOURCE_NAMES"])
+        @test value(EP[1][:eTotalCap][battery]) >= 0.6 - 1e-4
+        for t in 2:3
+            @test value(EP[t][:vEXISTINGCAP][battery]) ≈ value(EP[t - 1][:eTotalCap][battery]) atol = 1e-4
+            @test value(EP[t][:eTotalCapEnergy][battery]) ≈ 2.0 atol = 1e-4
+        end
+    end
+end
+
+@testset "Solvers called directly reject a different resource order, Myopic = $myopic" for myopic in (1, 0)
+    # `run_genx_case_testing` calls the solvers without the checks of the case runners.
+    mktempdir() do tmp
+        case = make_frozen_vre_case(joinpath(tmp, "case"))
+        path = joinpath(case, "inputs_p2", "resources", "Vre.csv")
+        CSV.write(path, reverse(CSV.read(path, DataFrame)))
+        setup = deepcopy(genx_setup)
+        setup["MultiStageSettingsDict"]["Myopic"] = myopic
+        @test_throws r"in stage 1 but .* in stage 2" redirect_stdout(devnull) do
+            run_genx_case_testing(case, setup)
+        end
+    end
+end
+
 @testset "Every stage needs the same resources in the same order" begin
     stage(names...) = Dict("RESOURCES" => [GenX.Vre(Dict(:resource => n, :id => i))
                                            for (i, n) in enumerate(names)])

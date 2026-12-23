@@ -25,6 +25,7 @@ function run_myopic_multistage(outpath::AbstractString, models_d::Dict, setup::D
     write_intermittent_outputs = settings_d["WriteIntermittentOutputs"] == 1 # 1 if write outputs for each stage
 
     validate_transmission_multistage(setup, inputs_d)
+    validate_resource_order_multistage(inputs_d, num_stages)
     start_cap_d, cap_track_d = configure_ddp_dicts(setup, inputs_d[1])
     tracked_resources = tracked_capacity_resources(inputs_d, num_stages)
 

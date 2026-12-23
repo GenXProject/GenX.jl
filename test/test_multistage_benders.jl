@@ -1278,14 +1278,23 @@ end
     end
 end
 
-@testset "Multi-stage runs reject a different resource order (Benders = $benders)" for benders in (0, 1)
+@testset "Multi-stage runs reject different resources between stages (Benders = $benders)" for benders in (0, 1)
     mktempdir() do tmp
-        case = make_multistage_case(joinpath(tmp, "case"); benders)
-        path = joinpath(case, "inputs", "inputs_p2", "resources", "Vre.csv")
+        run_case(case) = redirect_stdout(() -> run_genx_case!(case, HiGHS.Optimizer), devnull)
+        stage_2(case, file) = joinpath(case, "inputs", "inputs_p2", "resources", file)
+
+        swapped = make_multistage_case(joinpath(tmp, "swapped"); benders)
+        path = stage_2(swapped, "Vre.csv")
         CSV.write(path, reverse(CSV.read(path, DataFrame)))
-        @test_throws r"in stage 1 but .* in stage 2" redirect_stdout(devnull) do
-            run_genx_case!(case, HiGHS.Optimizer)
+        @test_throws r"in stage 1 but .* in stage 2" run_case(swapped)
+
+        # A missing resource is reported before the stages' minimum retirements are added up.
+        missing_one = make_multistage_case(joinpath(tmp, "missing_one"); benders)
+        for file in ("Vre.csv", "Resource_multistage_data.csv")
+            path = stage_2(missing_one, file)
+            CSV.write(path, filter(:Resource => !=("onshore_wind"), CSV.read(path, DataFrame)))
         end
+        @test_throws r"Stage 1 has 4 resources but stage 2 has 3" run_case(missing_one)
     end
 end
 

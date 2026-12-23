@@ -590,11 +590,13 @@ end
 
 Check that every stage has the same resources in the same order. Capacity is carried from one stage
 to the next by resource index, which comes from the order of the rows in the resource files, so a
-different order would hand one resource's capacity to another.
+different order would hand one resource's capacity to another. Called by the case runners as each
+stage is loaded, and by every solver that links stages (`run_ddp`, `run_myopic_multistage`,
+`run_myopic_multistage_benders` and `link_stages!`), which can also be called directly.
 
 # Arguments
 - `inputs_dict::Dict`: A dictionary containing the inputs for each stage.
-- `num_stages::Int`: The number of stages in the multi-stage optimization.
+- `num_stages::Int`: The number of stages to check, counting from stage 1.
 
 # Returns
 - Throws an error naming the first resource that differs from stage 1.

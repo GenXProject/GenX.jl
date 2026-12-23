@@ -104,7 +104,9 @@ Instead of one set of input files, there is one directory of input files that ne
 !!! note "Capacity carryover"
     Once a resource is eligible to build or retire capacity, GenX carries its ending capacity into each subsequent stage. To freeze a candidate at its installed capacity, set both `New_Build` and `Can_Retire` to 0 in the stages where no changes are allowed. The existing capacity given in the input files for those stages (e.g. `Existing_Cap_MW`) is then ignored. A frozen resource can build again in a later stage by setting `New_Build` back to 1: it starts from the capacity it kept, and `Max_Cap_MW` still limits its total capacity. `Can_Retire` cannot go from 0 back to 1 between stages. Resources that have not been eligible to build or retire in any stage so far use the existing capacity specified in each stage's input files.
 
-    If a resource can only build one component, only that component is carried over. For example, a battery with `Max_Cap_MW = 0` and `Can_Retire = 0` that can build energy capacity keeps the energy capacity it has built, while its discharge capacity follows `Existing_Cap_MW` in each stage's input files.
+    For resources with several capacities, such as storage and co-located VRE-STOR resources, what is carried over depends on the capacity limited by `Max_Cap_MW` (discharge capacity for storage, the grid connection for VRE-STOR):
+    - If the resource could build that capacity (`New_Build = 1` and `Max_Cap_MW` not 0) or retire (`Can_Retire = 1`) in any stage so far, all its capacities are carried over, including components it cannot build. For example, a battery that can build discharge but not energy capacity ignores a change in `Existing_Cap_MWh` in later stages.
+    - Otherwise, only the components it could build are carried over. For example, a battery with `Max_Cap_MW = 0` and `Can_Retire = 0` that can build energy capacity keeps the energy capacity it has built, while its discharge capacity follows `Existing_Cap_MW` in each stage's input files.
 
     Capacity is matched between stages by row order, so every stage must list the same resources in the same order. GenX stops with an error otherwise.
 

@@ -148,9 +148,9 @@ Return a vector whose element $p$ maps each existing-capacity constraint (e.g. `
 capacity of stage $p-1$, rather than the existing capacity in the input files:
 
   * A resource that was in `NEW_CAP` or `RET_CAP` in any stage up to and including $p$ is linked in
-    every constraint. It therefore keeps the capacity it has built when `New_Build` and
+    every constraint, including those of components it cannot build. It therefore keeps the capacity it has built when `New_Build` and
     `Can_Retire` are both set to 0 in a later stage.
-  * A resource that could only build some other component, e.g. the energy capacity of a battery
+  * A resource that was in neither, but could build some other component, e.g. the energy capacity of a battery
     with `Max_Cap_MW = 0`, is linked in the constraints of the components it could build. Its other
     capacities follow the input files of each stage.
 
@@ -214,6 +214,7 @@ function run_ddp(outpath::AbstractString, models_d::Dict, setup::Dict, inputs_d:
     @assert settings_d["Myopic"] == 0 "Myopic must be set to 0 for the DDP algorithm. Update your GenX settings."
 
     validate_transmission_multistage(setup, inputs_d)
+    validate_resource_order_multistage(inputs_d, num_stages)
     start_cap_d, cap_track_d = configure_ddp_dicts(setup, inputs_d[1])
     tracked_resources = tracked_capacity_resources(inputs_d, num_stages)
 
