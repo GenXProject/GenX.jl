@@ -91,6 +91,67 @@ write_testlog(test_path,
     "Testing that the resource with New_Build = 0 did not expand capacity",
     new_build_test_result)
 
+@testset "Capacity carryover after building is disabled" begin
+    solar = findfirst(==("solar_pv"), inputs[1]["RESOURCE_NAMES"])
+    wind = findfirst(==("onshore_wind"), inputs[1]["RESOURCE_NAMES"])
+    built = value(EP[1][:vCAP][solar])
+    @test built > 0
+    for t in 2:3
+        @test value(EP[t][:vEXISTINGCAP][solar]) ≈ built
+        @test value(EP[t][:eTotalCap][solar]) ≈ built
+        @test value(EP[t][:eTotalCap][wind]) ≈
+              GenX.existing_cap_mw(inputs[t]["RESOURCES"][wind])
+    end
+end
+
+@testset "Capacity carryover: solar and energy-only storage, Myopic = $myopic" for myopic in (1, 0)
+    # Issue 916. The battery has a fixed 500 MW of discharge capacity, so it builds energy alone.
+    mktempdir() do tmp
+        case = joinpath(tmp, "new_build")
+        cp(test_path_new_build, case)
+        for t in 1:3
+            path = joinpath(case, "inputs_p$t", "resources", "Storage.csv")
+            df = CSV.read(path, DataFrame)
+            df.New_Build .= Int(t == 1)
+            df.Can_Retire .= 0
+            df.Existing_Cap_MW .= 500
+            df.Max_Cap_MW .= 0
+            df.Min_Cap_MWh .= t == 1 ? 1000 : 0
+            CSV.write(path, df)
+        end
+        setup = deepcopy(genx_setup)
+        setup["MultiStageSettingsDict"]["Myopic"] = myopic
+        EP, inputs, _ = redirect_stdout(devnull) do
+            run_genx_case_testing(case, setup)
+        end
+        names = inputs[1]["RESOURCE_NAMES"]
+        for (resource, total) in (("solar_pv", :eTotalCap), ("battery", :eTotalCapEnergy))
+            y = findfirst(==(resource), names)
+            built = value(EP[1][total][y])
+            @test built > 0.1 # GW or GWh
+            for t in 2:3
+                @test value(EP[t][total][y]) ≈ built rtol = 1e-4
+            end
+        end
+    end
+end
+
+@testset "Resources whose capacity carries over between stages" begin
+    inputs_d = Dict(
+        1 => Dict("RET_CAP" => [1], "NEW_CAP" => [2]),
+        2 => Dict("RET_CAP" => Int[], "NEW_CAP" => Int[]),
+        3 => Dict("RET_CAP" => Int[], "NEW_CAP" => [3]))
+    @test GenX.tracked_capacity_resources(inputs_d, 3) == BitSet.([[1, 2], [1, 2], [1, 2, 3]])
+
+    # Every component that can be built counts, even if NEW_CAP leaves the resource out.
+    for component in ("ENERGY", "CHARGE", "SOLAR", "WIND", "ELEC", "DC", "STOR", "CHARGE_DC",
+        "DISCHARGE_DC", "CHARGE_AC", "DISCHARGE_AC")
+        frozen = Dict("RET_CAP" => Int[], "NEW_CAP" => Int[], "NEW_CAP_$component" => Int[])
+        inputs_d = Dict(1 => merge(frozen, Dict("NEW_CAP_$component" => [4])), 2 => frozen)
+        @test GenX.tracked_capacity_resources(inputs_d, 2) == BitSet.([[4], [4]])
+    end
+end
+
 test_path_can_retire = joinpath(test_path, "can_retire")
 EP, inputs, _ = redirect_stdout(devnull) do
     run_genx_case_testing(test_path_can_retire, genx_setup)

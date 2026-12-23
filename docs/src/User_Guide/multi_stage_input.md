@@ -101,8 +101,11 @@ Instead of one set of input files, there is one directory of input files that ne
 
     And the case where some retrofit options contribute to the minimum retirement requirement and some do not is not currently supported and will be addressed in a future release.
 
-!!! warning "Warning"
-    If `New_Build` and `Can_Retire` are both set to 0, the model will not transfer built capacity from one stage to the next, but will instead set capacity to the value of existing capacity from the input files for each stage. Therefore, the user must ensure that the capacity is correctly set in the input files for each stage. Not following this guideline may result in incorrect or unexpected results, particularly when setting a a non-zero value for the `Min_Retired_Cap_MW` parameter. 
+!!! note "Capacity carryover"
+    Once a resource is eligible to build or retire capacity, GenX carries its ending capacity into each subsequent stage. To freeze a candidate at its installed capacity, set both `New_Build` and `Can_Retire` to 0 in the stages where no changes are allowed. The existing capacity given in the input files for those stages (e.g. `Existing_Cap_MW`) is then ignored. Resources that have not been eligible to build or retire in any stage so far use the existing capacity specified in each stage's input files.
+
+!!! warning "Resources with `Can_Retire = 0` never retire"
+    `Lifetime` and the minimum retirement inputs (e.g. `Min_Retired_Cap_MW`) apply only to resources with `Can_Retire = 1`. Capacity carried into a stage where `Can_Retire = 0` stays in place even after its lifetime ends. To stop new builds while still allowing capacity to retire, set `New_Build = 0` and keep `Can_Retire = 1`.
 
 #### Settings Files
 A separate settings.yml file includes a list of parameters to be specified to formulate the multi-stage planning model.

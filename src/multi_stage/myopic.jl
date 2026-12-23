@@ -26,6 +26,7 @@ function run_myopic_multistage(outpath::AbstractString, models_d::Dict, setup::D
 
     validate_transmission_multistage(setup, inputs_d)
     start_cap_d, cap_track_d = configure_ddp_dicts(setup, inputs_d[1])
+    tracked_resources = tracked_capacity_resources(inputs_d, num_stages)
 
     ## solve
     for t in 1:num_stages
@@ -38,7 +39,7 @@ function run_myopic_multistage(outpath::AbstractString, models_d::Dict, setup::D
             models_d[t] = fix_initial_investments(models_d[t - 1],
                 models_d[t],
                 start_cap_d,
-                inputs_d[t])
+                tracked_resources[t])
 
             # Fix capacity tracking variables for endogenous retirements
             models_d[t] = fix_capacity_tracking(models_d[t - 1],

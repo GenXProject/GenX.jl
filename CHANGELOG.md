@@ -110,6 +110,7 @@ Julia's `devnull`.
 and under-retirement when committed unit sizes change between stages (#912). Discrete-build resources
 outside unit commitment are converted from units to MW too.
 - Link VRE-storage AC/DC charge and discharge retirement decisions to multi-stage retirement tracking.
+- Multi-stage runs no longer lose the capacity a resource built in earlier stages when `New_Build` and `Can_Retire` are both 0 in a later stage. Once a resource could build or retire any part of its capacity, including storage energy or charge capacity and co-located VRE+storage components, each later stage starts from the capacity the previous stage ended with. This applies to myopic and perfect-foresight runs, monolithic or Benders. **Results may change:** for such resources, the existing capacity in later stages' input files (e.g. `Existing_Cap_MW`), previously used when both flags were 0, is now ignored (#916).
 
 ### Deprecated
 - The `Min_Power` column of `Hydro.csv` and `min_power(r::Hydro)` are deprecated in favour of `Min_Flow` and `min_flow(r::Hydro)`, since the value is a minimum outflow (generation plus spillage). `Min_Power` is still read when `Min_Flow` is absent (#864).

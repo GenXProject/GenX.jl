@@ -2,9 +2,9 @@
 	is_stage_linked(constraint_name::Symbol, key, linked_resources)
 
 Return `true` when the existing-capacity constraint `constraint_name[key]` of a stage takes its
-right-hand side from the previous stage. Transmission lines always do; resources only if they are
-eligible for new capacity or retirement (`linked_resources = union(RET_CAP, NEW_CAP)` of the
-current stage). This is the same rule as `fix_initial_investments`, used by the DDP and the
+right-hand side from the previous stage. Transmission lines always do; resources only if they have
+been eligible for new capacity or retirement in any stage so far (`linked_resources`, from
+[`tracked_capacity_resources`](@ref)). This is the same rule as `fix_initial_investments`, used by the DDP and the
 monolithic myopic loop.
 """
 function is_stage_linked(constraint_name::Symbol, key, linked_resources)
@@ -21,20 +21,19 @@ value_at_solution(planning_sol::NamedTuple, x) = value(v -> planning_sol.values[
 
 @doc raw"""
 	carry_over_capacity_benders!(EP_cur::Model, EP_prev::Model, planning_sol_prev::NamedTuple,
-		start_cap_d::Dict, inputs_cur::Dict)
+		start_cap_d::Dict, linked_resources::BitSet)
 
 Set the right-hand side of each existing-capacity constraint of the stage-``t`` Benders planning
 problem `EP_cur` to the end-of-stage capacity of stage ``t-1``.
 
 `start_cap_d` maps each total-capacity expression to its existing-capacity constraint
-(`configure_ddp_dicts`). The end-of-stage capacity is the expression `EP_prev[e][y]` evaluated at
+(`configure_ddp_dicts`), and `linked_resources` holds the resources linked in stage ``t``
+([`tracked_capacity_resources`](@ref)). The end-of-stage capacity is the expression `EP_prev[e][y]` evaluated at
 `planning_sol_prev`, the planning solution that Benders reported for stage ``t-1`` (its best upper
 bound), not at the last solve of the `EP_prev` model, which can be a different point.
 """
 function carry_over_capacity_benders!(EP_cur::Model, EP_prev::Model, planning_sol_prev::NamedTuple,
-		start_cap_d::Dict, inputs_cur::Dict)
-	linked_resources = union(inputs_cur["RET_CAP"], inputs_cur["NEW_CAP"])
-
+		start_cap_d::Dict, linked_resources::BitSet)
 	for (e, c) in start_cap_d
 		for y in keys(EP_cur[c])
 			if is_stage_linked(c, y, linked_resources)
@@ -140,6 +139,7 @@ function run_myopic_multistage_benders(outpath::AbstractString, inputs_d::Dict, 
 	num_stages = settings_d["NumStages"]
 	validate_transmission_multistage(setup, inputs_d)
 	start_cap_d, cap_track_d = configure_ddp_dicts(setup, inputs_d[1])
+	linked_resources = tracked_capacity_resources(inputs_d, num_stages)
 
 	stage_stats = Dict{Int, NamedTuple}()
 	planning_prev, planning_sol_prev = nothing, nothing
@@ -162,7 +162,7 @@ function run_myopic_multistage_benders(outpath::AbstractString, inputs_d::Dict, 
 		try
 			if t > 1
 				carry_over_capacity_benders!(planning_problem, planning_prev, planning_sol_prev,
-					start_cap_d, inputs_t)
+					start_cap_d, linked_resources[t])
 				carry_over_capacity_tracking_benders!(planning_problem, planning_prev,
 					planning_sol_prev, cap_track_d)
 			end
@@ -255,14 +255,14 @@ stages of one model. `stage_objects[t]` holds the objects of stage ``t`` by name
 function link_stages!(stage_objects::Vector, setup::Dict, inputs_d::Dict)
 	validate_transmission_multistage(setup, inputs_d)
 	start_cap_d, cap_track_d = configure_ddp_dicts(setup, inputs_d[1])
+	linked_resources = tracked_capacity_resources(inputs_d, length(stage_objects))
 
 	for t in 2:length(stage_objects)
 		cur, prev = stage_objects[t], stage_objects[t - 1]
-		linked_resources = union(inputs_d[t]["RET_CAP"], inputs_d[t]["NEW_CAP"])
 
 		for (e, c) in start_cap_d
 			for y in keys(cur[c])
-				if is_stage_linked(c, y, linked_resources)
+				if is_stage_linked(c, y, linked_resources[t])
 					link_constraint_to!(cur[c][y], prev[e][y])
 				end
 			end
