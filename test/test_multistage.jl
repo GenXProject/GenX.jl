@@ -189,6 +189,68 @@ end
 
 test_update_cumulative_min_ret!()
 
+@testset "Retirement with changing committed unit sizes" begin
+    function retirement_stage(stage, unit_size)
+        resource = GenX.Thermal(Dict(:id => 1, :cap_size => unit_size,
+            :lifetime => 10, :cum_min_retired_cap_mw => 200))
+        inputs = Dict{String, Any}("RESOURCES" => [resource], "COMMIT" => [1],
+            "NEW_CAP_DISCRETE_BUILD" => Int[], "RET_CAP" => [1], "NEW_CAP" => [1])
+        model = Model(HiGHS.Optimizer)
+        set_silent(model)
+        @variable(model, vCAP[1:1] >= 0)
+        @variable(model, 0 <= vRETCAP[1:1] <= 2)
+        GenX.endogenous_retirement_discharge!(model, inputs, 2, stage, [10, 10])
+        @objective(model, Min, vRETCAP[1])
+        return model
+    end
+
+    # Two 100 MW retirements meet the minimum; one new 100 MW unit is built.
+    first_stage = retirement_stage(1, 100)
+    fix(first_stage[:vCAP][1], 1; force = true)
+    optimize!(first_stage)
+    @test termination_status(first_stage) == JuMP.MOI.OPTIMAL
+    @test value(first_stage[:vRETCAP][1]) ≈ 2
+
+    # Only the expired build remains to be retired: two 50 MW units, not three.
+    second_stage = retirement_stage(2, 50)
+    fix(second_stage[:vCAP][1], 0; force = true)
+    GenX.fix_capacity_tracking(first_stage, second_stage, Dict(:vCAPTRACK => :cCapTrack), 2)
+    optimize!(second_stage)
+    @test termination_status(second_stage) == JuMP.MOI.OPTIMAL
+    @test value(second_stage[:vRETCAP][1]) ≈ 2
+
+    # Unit sizes that do not divide evenly: all 100 MW must retire, not one 60 MW unit.
+    uneven_stage = retirement_stage(2, 60)
+    fix(uneven_stage[:vCAP][1], 0; force = true)
+    GenX.fix_capacity_tracking(first_stage, uneven_stage, Dict(:vCAPTRACK => :cCapTrack), 2)
+    optimize!(uneven_stage)
+    @test termination_status(uneven_stage) == JuMP.MOI.OPTIMAL
+    @test 60 * value(uneven_stage[:vRETCAP][1]) ≈ 100
+end
+
+@testset "Retirement of discrete-build resources without unit commitment" begin
+    # A 200 MW minimum needs two 100 MW units, in MW (scale 1) or GW (scale 1000)
+    for scale in (1, 1000)
+        resource = GenX.Vre(Dict(:id => 1, :cap_size => 100 / scale, :lifetime => 30,
+            :discrete_build => 1, :cum_min_retired_cap_mw => 200 / scale))
+        inputs = Dict{String, Any}("RESOURCES" => [resource], "COMMIT" => Int[],
+            "NEW_CAP_DISCRETE_BUILD" => [1], "RET_CAP" => [1], "NEW_CAP" => [1])
+        model = Model(HiGHS.Optimizer)
+        set_silent(model)
+        @variable(model, vCAP[1:1] >= 0, Int)
+        @variable(model, 0 <= vRETCAP[1:1] <= 3, Int)
+        redirect_stdout(devnull) do
+            GenX.endogenous_retirement_discharge!(model, inputs, 2, 1, [10, 10])
+        end
+        @objective(model, Min, vRETCAP[1])
+        optimize!(model)
+        @test termination_status(model) == JuMP.MOI.OPTIMAL
+        if termination_status(model) == JuMP.MOI.OPTIMAL
+            @test value(model[:vRETCAP][1]) ≈ 2
+        end
+    end
+end
+
 function test_can_retire_validation()
     @testset "No resources switch from can_retire = 0 to can_retire = 1" begin
         inputs = Dict{Int, Dict}()
@@ -751,5 +813,52 @@ function test_convergence_warning()
 end
 
 test_convergence_warning()
+
+@testset "VRE-storage charge/discharge retirement tracking" begin
+    # (function suffix, input set suffix, capacity variable suffix)
+    for (func, set, var) in [("discharge_dc", "DISCHARGE_DC", "DISCHARGE_DC"),
+        ("charge_dc", "CHARGE_DC", "CHARGE_DC"),
+        ("discharge_ac", "DISCHARGE_AC", "DISCHARGE_AC"),
+        ("charge_ac", "CHARGE_AC", "CHARGE_AC")]
+        retirement! = getfield(GenX, Symbol("endogenous_retirement_vre_stor_", func, "!"))
+        track = replace(var, "_" => "")
+        track_suffix = replace(titlecase(replace(var, "_" => " ")),
+            " Dc" => "DC", " Ac" => "AC")
+        retcap = Symbol("vRETCAP", var)
+
+        function retirement_stage(stage, cum_min_ret)
+            resource = GenX.VreStorage(Dict(:id => 1, :lifetime => 30,
+                Symbol("cum_min_retired_cap_", func, "_mw") => cum_min_ret))
+            inputs = Dict{String, Any}("RESOURCES" => [resource],
+                "NEW_CAP_" * set => Int[], "RET_CAP_" * set => [1])
+            model = Model(HiGHS.Optimizer)
+            set_silent(model)
+            model[retcap] = @variable(model, [1:1], lower_bound=0, upper_bound=200)
+            redirect_stdout(devnull) do
+                retirement!(model, inputs, 2, stage, [10, 10])
+            end
+            @objective(model, Min, model[retcap][1])
+            return model
+        end
+
+        @testset "$func" begin
+            # The minimum must be met by actual retirements, not only by the tracker.
+            first_stage = retirement_stage(1, 100)
+            optimize!(first_stage)
+            @test termination_status(first_stage) == JuMP.MOI.OPTIMAL
+            @test value(first_stage[retcap][1]) ≈ 100
+
+            # Stage 1 retirements count towards the cumulative minimum in stage 2.
+            second_stage = retirement_stage(2, 150)
+            GenX.fix_capacity_tracking(first_stage, second_stage,
+                Dict(Symbol("vCAPTRACK", track) => Symbol("cCapTrack", track_suffix)), 2)
+            optimize!(second_stage)
+            @test termination_status(second_stage) == JuMP.MOI.OPTIMAL
+            if termination_status(second_stage) == JuMP.MOI.OPTIMAL
+                @test value(second_stage[retcap][1]) ≈ 50
+            end
+        end
+    end
+end
 
 end # module TestMultiStage
