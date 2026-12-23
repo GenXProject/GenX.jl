@@ -62,6 +62,7 @@ Reports optimal values of investment variables (except StartCap, which is an inp
 | RetCap |Retired power capacity of each resource type in each zone |MW |
 | NewCap |Installed capacity of each resource type in each zone |MW|
 | EndCap| Total power capacity of each resource type in each zone |MW |
+| CapacityConstraintDual |Marginal reduction in objective cost per additional MW of allowed capacity for the resource (see note below). Zero if the resource has no maximum capacity constraint. |USD/MW |
 | StartEnergyCap |Initial energy capacity of each resource type in each zone; this is an input and applies only to storage tech.| MWh |
 | RetEnergyCap |Retired energy capacity of each resource type in each zone; applies only to storage tech. |MWh |
 | NewEnergyCap| Installed energy capacity of each resource type in each zone; applies only to storage tech. |MWh |
@@ -70,6 +71,10 @@ Reports optimal values of investment variables (except StartCap, which is an inp
 | RetChargeCap |Retired charging power capacity of `STOR = 2` resource type in each zone |MW |
 | NewChargeCap |Installed charging capacity of each resource type in each zone |MW |
 | EndChargeCap |Total charging power capacity of each resource type in each zone |MW|
+
+!!! note "Note"
+    For a MIP with `WriteShadowPrices: 1`, GenX calculates `CapacityConstraintDual` with all integer decisions held fixed. It therefore excludes any savings that would require a different integer decision, such as building an additional unit. With `WriteShadowPrices: 0`, GenX reports zero if the solver provides no duals, as is typical for a MIP.
+    Benders runs omit this column.
 
 !!! note "Note"
     Capacity output for **Allam Cycle LOX** resources that is included in the **capacity.csv** file is for the **sCO2Turbine** in an Allam Cycle LOX resource.

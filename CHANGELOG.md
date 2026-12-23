@@ -68,6 +68,7 @@ RecursiveArrayTools. NearestNeighbors is still installed through Clustering, and
 is no longer capped by GenX's compat bounds.
 
 ### Fixed
+- Writing `capacity.csv` no longer fails for MIP runs with solvers that provide no duals (e.g. Gurobi's `Unable to retrieve attribute 'Pi'`). `CapacityConstraintDual` is reported as zero in that case (#897).
 - With `NetworkExpansion: 0`, `Discrete_Build` in `Network.csv` is now ignored and each corridor stays one fixed line. Previously, with `DiscreteInvestments: 1`, discrete corridors were still split into extra 0 MW lines that nothing marked as buildable; under DC-OPF these pinned the corridor's angle difference to zero and could make a no-build baseline infeasible.
 - Multi-stage runs (`MultiStage: 1`) with any `Discrete_Build = 1` transmission line now stop with an error. That combination is not yet supported: `Line_Max_Flow_Possible_MW` capped each split row instead of the corridor's total, and discrete candidates also received a continuous build variable.
 - Time domain reduction of multi-stage cases with `MultiStageConcatenate: 1` no longer fails with a `MethodError` from `get_demand_dataframe` when writing each stage's `Demand_data.csv`.
