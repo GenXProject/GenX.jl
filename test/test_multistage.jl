@@ -91,6 +91,195 @@ write_testlog(test_path,
     "Testing that the resource with New_Build = 0 did not expand capacity",
     new_build_test_result)
 
+"""Set the `column => value` pairs of `resource` in `file` of stage `t` of the case in `case`."""
+function edit_resource!(case::AbstractString, t::Int, file::AbstractString,
+        resource::AbstractString, values::Pair...)
+    path = joinpath(case, "inputs_p$t", "resources", file)
+    df = CSV.read(path, DataFrame)
+    row = findfirst(==(resource), df.Resource)
+    for (column, v) in values
+        df[row, column] = v
+    end
+    CSV.write(path, df)
+end
+
+"""
+Copy the `new_build` case to `dst` with a solar plant that is built in stage 1 and frozen from
+stage 2 on, and a wind plant that is never eligible to build or retire and whose existing capacity
+is set by each stage's input files. Returns `dst`.
+"""
+function make_frozen_vre_case(dst::AbstractString)
+    cp(test_path_new_build, dst)
+    for (t, wind_cap) in enumerate((1000, 1500, 2000))
+        edit_resource!(dst, t, "Vre.csv", "solar_pv", :New_Build => Int(t == 1),
+            :Can_Retire => 0, :Existing_Cap_MW => 0, :Min_Cap_MW => t == 1 ? 500 : 0)
+        edit_resource!(dst, t, "Vre.csv", "onshore_wind", :New_Build => 0, :Can_Retire => 0,
+            :Existing_Cap_MW => wind_cap)
+    end
+    return dst
+end
+
+@testset "Capacity carryover after building is disabled" begin
+    EP, inputs, _ = mktempdir() do tmp
+        case = make_frozen_vre_case(joinpath(tmp, "case"))
+        redirect_stdout(devnull) do
+            run_genx_case_testing(case, genx_setup)
+        end
+    end
+    solar = findfirst(==("solar_pv"), inputs[1]["RESOURCE_NAMES"])
+    wind = findfirst(==("onshore_wind"), inputs[1]["RESOURCE_NAMES"])
+    built = value(EP[1][:vCAP][solar])
+    @test built > 0
+    for t in 2:3
+        @test value(EP[t][:vEXISTINGCAP][solar]) ≈ built
+        @test value(EP[t][:eTotalCap][solar]) ≈ built
+        @test value(EP[t][:eTotalCap][wind]) ≈
+              GenX.existing_cap_mw(inputs[t]["RESOURCES"][wind])
+    end
+end
+
+@testset "Capacity carryover: solar and energy-only storage, Myopic = $myopic" for myopic in (1, 0)
+    # Issue 916. The battery builds energy alone: its discharge capacity is given, and rises by
+    # 100 MW per stage from 500 MW.
+    mktempdir() do tmp
+        case = make_frozen_vre_case(joinpath(tmp, "case"))
+        for t in 1:3
+            edit_resource!(case, t, "Storage.csv", "battery", :New_Build => Int(t == 1),
+                :Can_Retire => 0, :Existing_Cap_MW => 400 + 100t, :Max_Cap_MW => 0,
+                :Min_Cap_MWh => t == 1 ? 1000 : 0)
+        end
+        setup = deepcopy(genx_setup)
+        setup["MultiStageSettingsDict"]["Myopic"] = myopic
+        EP, inputs, _ = redirect_stdout(devnull) do
+            run_genx_case_testing(case, setup)
+        end
+        names = inputs[1]["RESOURCE_NAMES"]
+        # Stage 1 has to build at least the minimum capacity in its input files, in GW or GWh.
+        for (resource, total, existing_cap, minimum_built) in (
+            ("solar_pv", :eTotalCap, GenX.existing_cap_mw, 0.5),
+            ("battery", :eTotalCapEnergy, GenX.existing_cap_mwh, 1.0))
+            y = findfirst(==(resource), names)
+            built = value(EP[1][total][y])
+            @test built >= minimum_built - 1e-4
+            for t in 2:3
+                # The input files give no existing capacity, so a stage that fell back to them
+                # could not match `built` by coincidence.
+                @test existing_cap(inputs[t]["RESOURCES"][y]) == 0
+                @test value(EP[t][total][y]) ≈ built rtol = 1e-4
+            end
+        end
+        # Only the battery's energy carries over: its discharge capacity follows the input files.
+        battery = findfirst(==("battery"), names)
+        for t in 1:3
+            @test value(EP[t][:eTotalCap][battery]) ≈ 0.4 + 0.1t atol = 1e-4
+        end
+    end
+end
+
+@testset "Building again after a frozen stage, Myopic = $myopic" for myopic in (1, 0)
+    # Solar builds exactly 500 MW in stage 1, is frozen in stage 2, and has to reach at least
+    # 800 MW in stage 3, starting from the 500 MW it kept.
+    mktempdir() do tmp
+        case = make_frozen_vre_case(joinpath(tmp, "case"))
+        for (t, new_build, min_cap, max_cap) in ((1, 1, 500, 500), (2, 0, 0, -1), (3, 1, 800, -1))
+            edit_resource!(case, t, "Vre.csv", "solar_pv", :New_Build => new_build,
+                :Min_Cap_MW => min_cap, :Max_Cap_MW => max_cap)
+        end
+        setup = deepcopy(genx_setup)
+        setup["MultiStageSettingsDict"]["Myopic"] = myopic
+        EP, inputs, _ = redirect_stdout(devnull) do
+            run_genx_case_testing(case, setup)
+        end
+        solar = findfirst(==("solar_pv"), inputs[1]["RESOURCE_NAMES"])
+        # GW, with an allowance for solver accuracy
+        @test value(EP[1][:eTotalCap][solar]) ≈ 0.5 atol = 1e-4
+        @test value(EP[2][:eTotalCap][solar]) ≈ 0.5 atol = 1e-4
+        @test value(EP[3][:vEXISTINGCAP][solar]) ≈ 0.5 atol = 1e-4
+        @test value(EP[3][:vCAP][solar]) >= 0.3 - 1e-4
+        @test value(EP[3][:eTotalCap][solar]) ≈ 0.5 + value(EP[3][:vCAP][solar]) atol = 1e-4
+    end
+end
+
+@testset "Resources whose capacity carries over between stages" begin
+    # A resource that could change its Max_Cap_MW capacity, or retire, is linked for good, in every
+    # constraint.
+    inputs_d = Dict(
+        1 => Dict("RET_CAP" => [1], "NEW_CAP" => [2]),
+        2 => Dict("RET_CAP" => Int[], "NEW_CAP" => Int[]),
+        3 => Dict("RET_CAP" => Int[], "NEW_CAP" => [3]))
+    tracked = GenX.tracked_capacity_resources(inputs_d, 3)
+    @test length(tracked) == 3
+    for (t, expected) in enumerate(([1, 2], [1, 2], [1, 2, 3]))
+        @test all(==(BitSet(expected)), values(tracked[t]))
+    end
+
+    # A resource that could build one component alone is linked for that component alone.
+    for (constraint, set) in (:cExistingCapEnergy => "NEW_CAP_ENERGY",
+        :cExistingCapCharge => "NEW_CAP_CHARGE", :cExistingCapSolar => "NEW_CAP_SOLAR",
+        :cExistingCapWind => "NEW_CAP_WIND", :cExistingCapElec => "NEW_CAP_ELEC",
+        :cExistingCapDC => "NEW_CAP_DC", :cExistingCapEnergy_VS => "NEW_CAP_STOR",
+        :cExistingCapChargeDC => "NEW_CAP_CHARGE_DC",
+        :cExistingCapDischargeDC => "NEW_CAP_DISCHARGE_DC",
+        :cExistingCapChargeAC => "NEW_CAP_CHARGE_AC",
+        :cExistingCapDischargeAC => "NEW_CAP_DISCHARGE_AC")
+        frozen = Dict("RET_CAP" => Int[], "NEW_CAP" => Int[], set => Int[])
+        inputs_d = Dict(1 => merge(frozen, Dict(set => [4])), 2 => frozen)
+        for linked in GenX.tracked_capacity_resources(inputs_d, 2)
+            @test linked[constraint] == BitSet([4])
+            @test all(isempty(ys) for (c, ys) in linked if c != constraint)
+        end
+    end
+end
+
+@testset "Discharge-only battery keeps all its capacity, New_Build = $new_build" for new_build in ((1, 1, 1), (1, 0, 0))
+    # A battery that can build discharge capacity is carried over whole, so a later change to its
+    # existing energy capacity in the input files is ignored, even though it cannot build energy.
+    mktempdir() do tmp
+        case = make_frozen_vre_case(joinpath(tmp, "case"))
+        for t in 1:3
+            edit_resource!(case, t, "Storage.csv", "battery", :New_Build => new_build[t],
+                :Can_Retire => 0, :Existing_Cap_MW => 500, :Min_Cap_MW => t == 1 ? 600 : 0,
+                :Existing_Cap_MWh => t == 1 ? 2000 : 3000, :Max_Cap_MWh => 0)
+        end
+        setup = deepcopy(genx_setup)
+        setup["MultiStageSettingsDict"]["Myopic"] = 1
+        EP, inputs, _ = redirect_stdout(devnull) do
+            run_genx_case_testing(case, setup)
+        end
+        battery = findfirst(==("battery"), inputs[1]["RESOURCE_NAMES"])
+        @test value(EP[1][:eTotalCap][battery]) >= 0.6 - 1e-4
+        for t in 2:3
+            @test value(EP[t][:vEXISTINGCAP][battery]) ≈ value(EP[t - 1][:eTotalCap][battery]) atol = 1e-4
+            @test value(EP[t][:eTotalCapEnergy][battery]) ≈ 2.0 atol = 1e-4
+        end
+    end
+end
+
+@testset "Solvers called directly reject a different resource order, Myopic = $myopic" for myopic in (1, 0)
+    # `run_genx_case_testing` calls the solvers without the checks of the case runners.
+    mktempdir() do tmp
+        case = make_frozen_vre_case(joinpath(tmp, "case"))
+        path = joinpath(case, "inputs_p2", "resources", "Vre.csv")
+        CSV.write(path, reverse(CSV.read(path, DataFrame)))
+        setup = deepcopy(genx_setup)
+        setup["MultiStageSettingsDict"]["Myopic"] = myopic
+        @test_throws r"in stage 1 but .* in stage 2" redirect_stdout(devnull) do
+            run_genx_case_testing(case, setup)
+        end
+    end
+end
+
+@testset "Every stage needs the same resources in the same order" begin
+    stage(names...) = Dict("RESOURCES" => [GenX.Vre(Dict(:resource => n, :id => i))
+                                           for (i, n) in enumerate(names)])
+    check(stages...) = GenX.validate_resource_order_multistage(
+        Dict(enumerate(stages)), length(stages))
+    @test isnothing(check(stage("a", "b"), stage("a", "b"), stage("a", "b")))
+    @test_throws r"Resource 1 is `a` in stage 1 but `b` in stage 3" check(
+        stage("a", "b"), stage("a", "b"), stage("b", "a"))
+    @test_throws r"Stage 1 has 2 resources but stage 2 has 1" check(stage("a", "b"), stage("a"))
+end
+
 test_path_can_retire = joinpath(test_path, "can_retire")
 EP, inputs, _ = redirect_stdout(devnull) do
     run_genx_case_testing(test_path_can_retire, genx_setup)

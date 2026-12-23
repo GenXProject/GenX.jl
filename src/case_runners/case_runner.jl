@@ -181,6 +181,8 @@ function run_genx_case_multistage!(case::AbstractString, mysetup::Dict, optimize
         inpath_sub = joinpath(case, "inputs", string("inputs_p", t))
 
         inputs_dict[t] = load_inputs(mysetup, inpath_sub)
+        # Checked before anything combines this stage's resources with those of earlier stages.
+        validate_resource_order_multistage(inputs_dict, t)
         inputs_dict[t] = configure_multi_stage_inputs(inputs_dict[t],
             mysetup["MultiStageSettingsDict"],
             mysetup["NetworkExpansion"])
@@ -295,6 +297,8 @@ function run_genx_case_multistage_benders!(case::AbstractString, mysetup::Dict, 
         settings_d["CurStage"] = t
         inpath_sub = joinpath(case, "inputs", string("inputs_p", t))
         inputs_dict[t] = load_inputs(mysetup, inpath_sub)
+        # Checked before anything combines this stage's resources with those of earlier stages.
+        validate_resource_order_multistage(inputs_dict, t)
         inputs_dict[t] = configure_multi_stage_inputs(inputs_dict[t], settings_d,
             mysetup["NetworkExpansion"])
         compute_cumulative_min_retirements!(inputs_dict, t)

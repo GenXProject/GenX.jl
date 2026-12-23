@@ -272,7 +272,8 @@ function build_monolithic_stage(mono::NamedTuple, t::Int, previous)
     return redirect_stdout(devnull) do
         EP = GenX.generate_model(mono.setup, mono.inputs[t], mono.optimizer)
         if t > 1
-            GenX.fix_initial_investments(previous, EP, mono.start_cap_d, mono.inputs[t])
+            GenX.fix_initial_investments(previous, EP, mono.start_cap_d,
+                linked_resources_through(mono.inputs, t))
             GenX.fix_capacity_tracking(previous, EP, mono.cap_track_d, t)
         end
         @objective(EP, Min, EP[:eObj])
@@ -378,11 +379,63 @@ const EXISTING_CAPACITY_EXPRESSIONS = Dict(
 """
 Whether the existing-capacity constraint `c[key]` of a stage takes its right-hand side from the
 previous stage, by the DDP's rule (`fix_initial_investments`): transmission lines always, resources
-only if they can be built or retired (`linked_resources`). Stated here rather than taken from
-GenX's `is_stage_linked`, so that the tests do not check that rule against itself.
+only if they are in `linked_resources[c]`. Stated here rather than taken from GenX's
+`is_stage_linked`, so that the tests do not check that rule against itself.
 """
 links_previous_stage(c::Symbol, key, linked_resources) =
-    c == :cExistingTransCap || key[1] in linked_resources
+    c == :cExistingTransCap || key[1] in linked_resources[c]
+
+# The input column that limits what can be built of the capacity in each constraint.
+const MAX_CAP_COLUMNS = Dict(
+    :cExistingCap => :max_cap_mw,
+    :cExistingCapEnergy => :max_cap_mwh,
+    :cExistingCapCharge => :max_charge_cap_mw,
+    :cExistingCapDC => :max_cap_inverter_mw,
+    :cExistingCapSolar => :max_cap_solar_mw,
+    :cExistingCapWind => :max_cap_wind_mw,
+    :cExistingCapElec => :max_cap_elec_mw,
+    :cExistingCapEnergy_VS => :max_cap_mwh,
+    :cExistingCapDischargeDC => :max_cap_discharge_dc_mw,
+    :cExistingCapChargeDC => :max_cap_charge_dc_mw,
+    :cExistingCapDischargeAC => :max_cap_discharge_ac_mw,
+    :cExistingCapChargeAC => :max_cap_charge_ac_mw)
+
+"""
+For each existing-capacity constraint, the resources linked to the previous stage in stage `t`, by
+the flags and limits in the input files of stages 1 to `t`: those that could retire or build
+`Max_Cap_MW` capacity, and those that could build the constraint's own component. Only resources
+that have the component have a constraint, so the others do not matter. Stated here rather than
+taken from GenX's `tracked_capacity_resources`, for the same reason as above.
+"""
+function linked_resources_through(inputs::Dict, t::Int)
+    can_build(r, column) = GenX.new_build(r) && get(r, column, -1) != 0
+    linked(r, column) = GenX.can_retire(r) || can_build(r, :max_cap_mw) || can_build(r, column)
+    return Dict(c => BitSet(y for s in 1:t for (y, r) in enumerate(inputs[s]["RESOURCES"])
+                if linked(r, column)) for (c, column) in MAX_CAP_COLUMNS)
+end
+
+"""
+Let the case in `inputs_path(t)` build solar and battery energy capacity in stage 1 only, and
+retire neither. The battery can build energy alone: its discharge capacity is given, and rises by
+100 MW per stage from 500 MW.
+"""
+function freeze_after_first_stage!(inputs_path::Function)
+    for t in 1:3
+        resources = joinpath(inputs_path(t), "resources")
+        for (file, resource, values) in (
+            ("Vre.csv", "solar_pv", (:Existing_Cap_MW => 0, :Min_Cap_MW => t == 1 ? 500 : 0)),
+            ("Storage.csv", "battery", (:Existing_Cap_MW => 400 + 100t, :Max_Cap_MW => 0,
+                :Existing_Cap_MWh => 0, :Min_Cap_MWh => t == 1 ? 1000 : 0)))
+            path = joinpath(resources, file)
+            df = CSV.read(path, DataFrame)
+            row = findfirst(==(resource), df.Resource)
+            for (column, v) in (values..., :New_Build => Int(t == 1), :Can_Retire => 0)
+                df[row, column] = v
+            end
+            CSV.write(path, df)
+        end
+    end
+end
 
 """
 In a multi-stage run, every existing-capacity variable in a subproblem has to be fixed by the
@@ -515,7 +568,8 @@ end
                 previous = models[t - 1]
                 plan = (planning_cost = 0.0,
                     values = Dict(name(v) => value(v) for v in all_variables(previous)))
-                GenX.carry_over_capacity_benders!(planning, previous, plan, start_cap_d, inputs[t])
+                GenX.carry_over_capacity_benders!(planning, previous, plan, start_cap_d,
+                    linked_resources_through(inputs, t))
                 GenX.carry_over_capacity_tracking_benders!(planning, previous, plan, cap_track_d)
             end
             results = with_logger(ConsoleLogger(stderr, Logging.Error)) do
@@ -544,9 +598,37 @@ end
 @testset "Existing capacities linked between stages" begin
     # Line and resource indices are separate ranges: a line is linked even when no resource that
     # can be built or retired shares its index.
-    @test GenX.is_stage_linked(:cExistingTransCap, 5, Int[])
-    @test GenX.is_stage_linked(:cExistingCap, 5, [5])
-    @test !GenX.is_stage_linked(:cExistingCap, 5, [1, 2])
+    linked = Dict(:cExistingCap => BitSet([1, 2]), :cExistingCapEnergy => BitSet([5]))
+    @test GenX.is_stage_linked(:cExistingTransCap, 5, linked)
+    @test GenX.is_stage_linked(:cExistingCap, 2, linked)
+    # A resource can be linked for one component only.
+    @test GenX.is_stage_linked(:cExistingCapEnergy, 5, linked)
+    @test !GenX.is_stage_linked(:cExistingCap, 5, linked)
+end
+
+@testset "Capacity built earlier is kept once building is disabled ($(myopic == 1 ? "myopic" : "perfect foresight"))" for myopic in (1, 0)
+    # Issue 916. ConvTol is loose: capacity has to carry over whatever plan Benders finds.
+    mktempdir() do tmp
+        case = make_multistage_case(joinpath(tmp, "case"); benders = 1, myopic, conv_tol = 1e-2)
+        freeze_after_first_stage!(t -> joinpath(case, "inputs", "inputs_p$t"))
+        redirect_stdout(devnull) do
+            run_genx_case!(case, HiGHS.Optimizer)
+        end
+        capacity(t, resource, column) = only(filter(:Resource => ==(resource), read_capacity(case, t))[!, column])
+        for (resource, start_col, end_col, minimum_built) in (
+            ("solar_pv", "StartCap", "EndCap", 500), ("battery", "StartEnergyCap", "EndEnergyCap", 1000))
+            built = capacity(1, resource, end_col)
+            @test built >= minimum_built - CAPACITY_ATOL
+            for t in 2:3
+                @test capacity(t, resource, start_col) ≈ built atol = CAPACITY_ATOL
+                @test capacity(t, resource, end_col) ≈ built atol = CAPACITY_ATOL
+            end
+        end
+        # Only the battery's energy carries over: its discharge capacity follows the input files.
+        for t in 1:3
+            @test capacity(t, "battery", "EndCap") ≈ 400 + 100t atol = CAPACITY_ATOL
+        end
+    end
 end
 
 @testset "Myopic carry-over takes the plan Benders reported" begin
@@ -568,10 +650,11 @@ end
         reported = Dict(name(v) => value(v) + 1.0 for v in all_variables(previous))
         plan = (planning_cost = 0.0, values = reported)
         at_plan(x) = value(v -> reported[name(v)], x)
-        GenX.carry_over_capacity_benders!(current, previous, plan, start_cap_d, inputs[2])
+        GenX.carry_over_capacity_benders!(current, previous, plan, start_cap_d,
+            linked_resources_through(inputs, 2))
         GenX.carry_over_capacity_tracking_benders!(current, previous, plan, cap_track_d)
 
-        linked_resources = union(inputs[2]["RET_CAP"], inputs[2]["NEW_CAP"])
+        linked_resources = linked_resources_through(inputs, 2)
         carried = [(current[c][y], previous[e][y]) for (e, c) in start_cap_d
                    for y in keys(current[c]) if links_previous_stage(c, y, linked_resources)]
         @test !isempty(carried)
@@ -612,7 +695,7 @@ function check_myopic_at_own_plan(case::AbstractString, outpath::AbstractString;
         planning, subproblems = benders_inputs["planning_problem"], benders_inputs["subproblems"]
         if t > 1
             GenX.carry_over_capacity_benders!(planning, planning_prev, plan_prev, start_cap_d,
-                inputs[t])
+                linked_resources_through(inputs, t))
             GenX.carry_over_capacity_tracking_benders!(planning, planning_prev, plan_prev,
                 cap_track_d)
         end
@@ -978,7 +1061,7 @@ function check_stage_links(planning::Model, setup::Dict, inputs::Dict)
     for t in 2:length(stages)
         cur, prev = stages[t], stages[t - 1]
         own(v) = startswith(name(v), GenX.stage_name_prefix(t))
-        linked_resources = union(inputs[t]["RET_CAP"], inputs[t]["NEW_CAP"])
+        linked_resources = linked_resources_through(inputs, t)
         for (e, c) in start_cap_d, k in keys(cur[c])
             con = constraint_object(cur[c][k])
             f = canonical(con.func)
@@ -1192,6 +1275,26 @@ end
         @test_throws r"LPDCOPFHotstart is not supported for multi-stage runs" redirect_stdout(devnull) do
             run_genx_case!(staged, HiGHS.Optimizer)
         end
+    end
+end
+
+@testset "Multi-stage runs reject different resources between stages (Benders = $benders)" for benders in (0, 1)
+    mktempdir() do tmp
+        run_case(case) = redirect_stdout(() -> run_genx_case!(case, HiGHS.Optimizer), devnull)
+        stage_2(case, file) = joinpath(case, "inputs", "inputs_p2", "resources", file)
+
+        swapped = make_multistage_case(joinpath(tmp, "swapped"); benders)
+        path = stage_2(swapped, "Vre.csv")
+        CSV.write(path, reverse(CSV.read(path, DataFrame)))
+        @test_throws r"in stage 1 but .* in stage 2" run_case(swapped)
+
+        # A missing resource is reported before the stages' minimum retirements are added up.
+        missing_one = make_multistage_case(joinpath(tmp, "missing_one"); benders)
+        for file in ("Vre.csv", "Resource_multistage_data.csv")
+            path = stage_2(missing_one, file)
+            CSV.write(path, filter(:Resource => !=("onshore_wind"), CSV.read(path, DataFrame)))
+        end
+        @test_throws r"Stage 1 has 4 resources but stage 2 has 3" run_case(missing_one)
     end
 end
 
