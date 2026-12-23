@@ -104,6 +104,13 @@ Instead of one set of input files, there is one directory of input files that ne
 !!! note "Capacity carryover"
     Once a resource is eligible to build or retire capacity, GenX carries its ending capacity into each subsequent stage. To freeze a candidate at its installed capacity, set both `New_Build` and `Can_Retire` to 0 in the stages where no changes are allowed. The existing capacity given in the input files for those stages (e.g. `Existing_Cap_MW`) is then ignored. A frozen resource can build again in a later stage by setting `New_Build` back to 1: it starts from the capacity it kept, and `Max_Cap_MW` still limits its total capacity. `Can_Retire` cannot go from 0 back to 1 between stages. Resources that have not been eligible to build or retire in any stage so far use the existing capacity specified in each stage's input files.
 
+    If a resource can only build one component, only that component is carried over. For example, a battery with `Max_Cap_MW = 0` and `Can_Retire = 0` that can build energy capacity keeps the energy capacity it has built, while its discharge capacity follows `Existing_Cap_MW` in each stage's input files.
+
+    Capacity is matched between stages by row order, so every stage must list the same resources in the same order. GenX stops with an error otherwise.
+
+!!! warning "Capacity limits on frozen resources with dual dynamic programming"
+    With `Myopic = 0` and `Benders = 0`, a stage can become infeasible if a frozen resource has to meet a limit that depends on what earlier stages built, such as a `Min_Cap_MW` first set in the frozen stage. The run then stops, even if building more capacity earlier would have met the limit. Set the same minimum in the last stage where the resource can still be built, or use `Benders: 1`, which solves the investment decisions of all stages together.
+
 !!! warning "Resources with `Can_Retire = 0` never retire"
     `Lifetime` and the minimum retirement inputs (e.g. `Min_Retired_Cap_MW`) apply only to resources with `Can_Retire = 1`. Capacity carried into a stage where `Can_Retire = 0` stays in place even after its lifetime ends. To stop new builds while still allowing capacity to retire, set `New_Build = 0` and keep `Can_Retire = 1`.
 

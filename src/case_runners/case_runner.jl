@@ -190,6 +190,9 @@ function run_genx_case_multistage!(case::AbstractString, mysetup::Dict, optimize
         model_dict[t] = generate_model(mysetup, inputs_dict[t], OPTIMIZER)
     end
 
+    # check that every stage has the same resources in the same order
+    validate_resource_order_multistage(
+        inputs_dict, mysetup["MultiStageSettingsDict"]["NumStages"])
     # check that resources do not switch from can_retire = 0 to can_retire = 1 between stages
     validate_can_retire_multistage(
         inputs_dict, mysetup["MultiStageSettingsDict"]["NumStages"])
@@ -299,6 +302,7 @@ function run_genx_case_multistage_benders!(case::AbstractString, mysetup::Dict, 
             mysetup["NetworkExpansion"])
         compute_cumulative_min_retirements!(inputs_dict, t)
     end
+    validate_resource_order_multistage(inputs_dict, num_stages)
     validate_can_retire_multistage(inputs_dict, num_stages)
 
     # Every worker must hold at least one subproblem. A myopic run solves one stage at a time with

@@ -1,17 +1,4 @@
 @doc raw"""
-	is_stage_linked(constraint_name::Symbol, key, linked_resources)
-
-Return `true` when the existing-capacity constraint `constraint_name[key]` of a stage takes its
-right-hand side from the previous stage. Transmission lines always do; resources only if they have
-been eligible for new capacity or retirement in any stage so far (`linked_resources`, from
-[`tracked_capacity_resources`](@ref)). This is the same rule as `fix_initial_investments`, used by the DDP and the
-monolithic myopic loop.
-"""
-function is_stage_linked(constraint_name::Symbol, key, linked_resources)
-	return constraint_name == :cExistingTransCap || key[1] in linked_resources
-end
-
-@doc raw"""
 	value_at_solution(planning_sol::NamedTuple, x)
 
 Evaluate the variable or affine expression `x` at a Benders planning solution, i.e. with every
@@ -21,19 +8,20 @@ value_at_solution(planning_sol::NamedTuple, x) = value(v -> planning_sol.values[
 
 @doc raw"""
 	carry_over_capacity_benders!(EP_cur::Model, EP_prev::Model, planning_sol_prev::NamedTuple,
-		start_cap_d::Dict, linked_resources::BitSet)
+		start_cap_d::Dict, linked_resources::Dict{Symbol, BitSet})
 
 Set the right-hand side of each existing-capacity constraint of the stage-``t`` Benders planning
 problem `EP_cur` to the end-of-stage capacity of stage ``t-1``.
 
 `start_cap_d` maps each total-capacity expression to its existing-capacity constraint
 (`configure_ddp_dicts`), and `linked_resources` holds the resources linked in stage ``t``
-([`tracked_capacity_resources`](@ref)). The end-of-stage capacity is the expression `EP_prev[e][y]` evaluated at
-`planning_sol_prev`, the planning solution that Benders reported for stage ``t-1`` (its best upper
-bound), not at the last solve of the `EP_prev` model, which can be a different point.
+for each constraint ([`tracked_capacity_resources`](@ref)). The end-of-stage capacity is the
+expression `EP_prev[e][y]` evaluated at `planning_sol_prev`, the planning solution that Benders
+reported for stage ``t-1`` (its best upper bound), not at the last solve of the `EP_prev` model,
+which can be a different point.
 """
 function carry_over_capacity_benders!(EP_cur::Model, EP_prev::Model, planning_sol_prev::NamedTuple,
-		start_cap_d::Dict, linked_resources::BitSet)
+		start_cap_d::Dict, linked_resources::Dict{Symbol, BitSet})
 	for (e, c) in start_cap_d
 		for y in keys(EP_cur[c])
 			if is_stage_linked(c, y, linked_resources)

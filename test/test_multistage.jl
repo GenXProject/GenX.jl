@@ -139,12 +139,13 @@ end
 end
 
 @testset "Capacity carryover: solar and energy-only storage, Myopic = $myopic" for myopic in (1, 0)
-    # Issue 916. The battery has a fixed 500 MW of discharge capacity, so it builds energy alone.
+    # Issue 916. The battery builds energy alone: its discharge capacity is given, and rises by
+    # 100 MW per stage from 500 MW.
     mktempdir() do tmp
         case = make_frozen_vre_case(joinpath(tmp, "case"))
         for t in 1:3
             edit_resource!(case, t, "Storage.csv", "battery", :New_Build => Int(t == 1),
-                :Can_Retire => 0, :Existing_Cap_MW => 500, :Max_Cap_MW => 0,
+                :Can_Retire => 0, :Existing_Cap_MW => 400 + 100t, :Max_Cap_MW => 0,
                 :Min_Cap_MWh => t == 1 ? 1000 : 0)
         end
         setup = deepcopy(genx_setup)
@@ -166,6 +167,11 @@ end
                 @test existing_cap(inputs[t]["RESOURCES"][y]) == 0
                 @test value(EP[t][total][y]) ≈ built rtol = 1e-4
             end
+        end
+        # Only the battery's energy carries over: its discharge capacity follows the input files.
+        battery = findfirst(==("battery"), names)
+        for t in 1:3
+            @test value(EP[t][:eTotalCap][battery]) ≈ 0.4 + 0.1t atol = 1e-4
         end
     end
 end
@@ -195,19 +201,45 @@ end
 end
 
 @testset "Resources whose capacity carries over between stages" begin
+    # A resource that could change its Max_Cap_MW capacity, or retire, is linked for good, in every
+    # constraint.
     inputs_d = Dict(
         1 => Dict("RET_CAP" => [1], "NEW_CAP" => [2]),
         2 => Dict("RET_CAP" => Int[], "NEW_CAP" => Int[]),
         3 => Dict("RET_CAP" => Int[], "NEW_CAP" => [3]))
-    @test GenX.tracked_capacity_resources(inputs_d, 3) == BitSet.([[1, 2], [1, 2], [1, 2, 3]])
-
-    # Every component that can be built counts, even if NEW_CAP leaves the resource out.
-    for component in ("ENERGY", "CHARGE", "SOLAR", "WIND", "ELEC", "DC", "STOR", "CHARGE_DC",
-        "DISCHARGE_DC", "CHARGE_AC", "DISCHARGE_AC")
-        frozen = Dict("RET_CAP" => Int[], "NEW_CAP" => Int[], "NEW_CAP_$component" => Int[])
-        inputs_d = Dict(1 => merge(frozen, Dict("NEW_CAP_$component" => [4])), 2 => frozen)
-        @test GenX.tracked_capacity_resources(inputs_d, 2) == BitSet.([[4], [4]])
+    tracked = GenX.tracked_capacity_resources(inputs_d, 3)
+    @test length(tracked) == 3
+    for (t, expected) in enumerate(([1, 2], [1, 2], [1, 2, 3]))
+        @test all(==(BitSet(expected)), values(tracked[t]))
     end
+
+    # A resource that could build one component alone is linked for that component alone.
+    for (constraint, set) in (:cExistingCapEnergy => "NEW_CAP_ENERGY",
+        :cExistingCapCharge => "NEW_CAP_CHARGE", :cExistingCapSolar => "NEW_CAP_SOLAR",
+        :cExistingCapWind => "NEW_CAP_WIND", :cExistingCapElec => "NEW_CAP_ELEC",
+        :cExistingCapDC => "NEW_CAP_DC", :cExistingCapEnergy_VS => "NEW_CAP_STOR",
+        :cExistingCapChargeDC => "NEW_CAP_CHARGE_DC",
+        :cExistingCapDischargeDC => "NEW_CAP_DISCHARGE_DC",
+        :cExistingCapChargeAC => "NEW_CAP_CHARGE_AC",
+        :cExistingCapDischargeAC => "NEW_CAP_DISCHARGE_AC")
+        frozen = Dict("RET_CAP" => Int[], "NEW_CAP" => Int[], set => Int[])
+        inputs_d = Dict(1 => merge(frozen, Dict(set => [4])), 2 => frozen)
+        for linked in GenX.tracked_capacity_resources(inputs_d, 2)
+            @test linked[constraint] == BitSet([4])
+            @test all(isempty(ys) for (c, ys) in linked if c != constraint)
+        end
+    end
+end
+
+@testset "Every stage needs the same resources in the same order" begin
+    stage(names...) = Dict("RESOURCES" => [GenX.Vre(Dict(:resource => n, :id => i))
+                                           for (i, n) in enumerate(names)])
+    check(stages...) = GenX.validate_resource_order_multistage(
+        Dict(enumerate(stages)), length(stages))
+    @test isnothing(check(stage("a", "b"), stage("a", "b"), stage("a", "b")))
+    @test_throws r"Resource 1 is `a` in stage 1 but `b` in stage 3" check(
+        stage("a", "b"), stage("a", "b"), stage("b", "a"))
+    @test_throws r"Stage 1 has 2 resources but stage 2 has 1" check(stage("a", "b"), stage("a"))
 end
 
 test_path_can_retire = joinpath(test_path, "can_retire")

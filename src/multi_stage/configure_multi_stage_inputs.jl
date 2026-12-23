@@ -586,6 +586,36 @@ function validate_trans_reverse_offset_multistage(inputs_dict::Dict, num_stages:
 end
 
 @doc raw"""
+    validate_resource_order_multistage(inputs_dict::Dict, num_stages::Int)
+
+Check that every stage has the same resources in the same order. Capacity is carried from one stage
+to the next by resource index, which comes from the order of the rows in the resource files, so a
+different order would hand one resource's capacity to another.
+
+# Arguments
+- `inputs_dict::Dict`: A dictionary containing the inputs for each stage.
+- `num_stages::Int`: The number of stages in the multi-stage optimization.
+
+# Returns
+- Throws an error naming the first resource that differs from stage 1.
+"""
+function validate_resource_order_multistage(inputs_dict::Dict, num_stages::Int)
+    first_stage = resource_name.(inputs_dict[1]["RESOURCES"])
+    hint = "Multi-stage runs need the same resources, in the same order, in the resource files of every stage."
+    for stage in 2:num_stages
+        names = resource_name.(inputs_dict[stage]["RESOURCES"])
+        if length(names) != length(first_stage)
+            error("Stage 1 has $(length(first_stage)) resources but stage $stage has $(length(names)). $hint")
+        end
+        i = findfirst(names .!= first_stage)
+        if !isnothing(i)
+            error("Resource $i is `$(first_stage[i])` in stage 1 but `$(names[i])` in stage $stage. $hint")
+        end
+    end
+    return nothing
+end
+
+@doc raw"""
     validate_can_retire_multistage(inputs_dict::Dict, num_stages::Int)
 
 This function validates that all the resources do not switch from havig `can_retire = 0` to `can_retire = 1` during the multi-stage optimization.

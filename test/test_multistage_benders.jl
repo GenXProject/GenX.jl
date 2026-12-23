@@ -379,37 +379,52 @@ const EXISTING_CAPACITY_EXPRESSIONS = Dict(
 """
 Whether the existing-capacity constraint `c[key]` of a stage takes its right-hand side from the
 previous stage, by the DDP's rule (`fix_initial_investments`): transmission lines always, resources
-only if they could be built or retired in some stage so far (`linked_resources`). Stated here rather than taken from
-GenX's `is_stage_linked`, so that the tests do not check that rule against itself.
+only if they are in `linked_resources[c]`. Stated here rather than taken from GenX's
+`is_stage_linked`, so that the tests do not check that rule against itself.
 """
 links_previous_stage(c::Symbol, key, linked_resources) =
-    c == :cExistingTransCap || key[1] in linked_resources
+    c == :cExistingTransCap || key[1] in linked_resources[c]
+
+# The input column that limits what can be built of the capacity in each constraint.
+const MAX_CAP_COLUMNS = Dict(
+    :cExistingCap => :max_cap_mw,
+    :cExistingCapEnergy => :max_cap_mwh,
+    :cExistingCapCharge => :max_charge_cap_mw,
+    :cExistingCapDC => :max_cap_inverter_mw,
+    :cExistingCapSolar => :max_cap_solar_mw,
+    :cExistingCapWind => :max_cap_wind_mw,
+    :cExistingCapElec => :max_cap_elec_mw,
+    :cExistingCapEnergy_VS => :max_cap_mwh,
+    :cExistingCapDischargeDC => :max_cap_discharge_dc_mw,
+    :cExistingCapChargeDC => :max_cap_charge_dc_mw,
+    :cExistingCapDischargeAC => :max_cap_discharge_ac_mw,
+    :cExistingCapChargeAC => :max_cap_charge_ac_mw)
 
 """
-Resources that could build or retire any component of their capacity in stages 1 to `t`, by the
-flags in the input files. Stated here rather than taken from GenX's `tracked_capacity_resources`,
-for the same reason.
+For each existing-capacity constraint, the resources linked to the previous stage in stage `t`, by
+the flags and limits in the input files of stages 1 to `t`: those that could retire or build
+`Max_Cap_MW` capacity, and those that could build the constraint's own component. Only resources
+that have the component have a constraint, so the others do not matter. Stated here rather than
+taken from GenX's `tracked_capacity_resources`, for the same reason as above.
 """
 function linked_resources_through(inputs::Dict, t::Int)
-    # Every co-located VRE+storage resource of the cases here can build some component.
-    limits(r) = r isa GenX.Storage ?
-                (GenX.max_cap_mw(r), GenX.max_cap_mwh(r), GenX.max_charge_cap_mw(r)) :
-                (GenX.max_cap_mw(r),)
-    can_change(r) = GenX.can_retire(r) ||
-                    (GenX.new_build(r) && (r isa GenX.VreStorage || any(!=(0), limits(r))))
-    return BitSet(y for s in 1:t for (y, r) in enumerate(inputs[s]["RESOURCES"]) if can_change(r))
+    can_build(r, column) = GenX.new_build(r) && get(r, column, -1) != 0
+    linked(r, column) = GenX.can_retire(r) || can_build(r, :max_cap_mw) || can_build(r, column)
+    return Dict(c => BitSet(y for s in 1:t for (y, r) in enumerate(inputs[s]["RESOURCES"])
+                if linked(r, column)) for (c, column) in MAX_CAP_COLUMNS)
 end
 
 """
 Let the case in `inputs_path(t)` build solar and battery energy capacity in stage 1 only, and
-retire neither. The battery's 500 MW of discharge capacity is given, so it can build energy alone.
+retire neither. The battery can build energy alone: its discharge capacity is given, and rises by
+100 MW per stage from 500 MW.
 """
 function freeze_after_first_stage!(inputs_path::Function)
     for t in 1:3
         resources = joinpath(inputs_path(t), "resources")
         for (file, resource, values) in (
             ("Vre.csv", "solar_pv", (:Existing_Cap_MW => 0, :Min_Cap_MW => t == 1 ? 500 : 0)),
-            ("Storage.csv", "battery", (:Existing_Cap_MW => 500, :Max_Cap_MW => 0,
+            ("Storage.csv", "battery", (:Existing_Cap_MW => 400 + 100t, :Max_Cap_MW => 0,
                 :Existing_Cap_MWh => 0, :Min_Cap_MWh => t == 1 ? 1000 : 0)))
             path = joinpath(resources, file)
             df = CSV.read(path, DataFrame)
@@ -583,9 +598,12 @@ end
 @testset "Existing capacities linked between stages" begin
     # Line and resource indices are separate ranges: a line is linked even when no resource that
     # can be built or retired shares its index.
-    @test GenX.is_stage_linked(:cExistingTransCap, 5, Int[])
-    @test GenX.is_stage_linked(:cExistingCap, 5, [5])
-    @test !GenX.is_stage_linked(:cExistingCap, 5, [1, 2])
+    linked = Dict(:cExistingCap => BitSet([1, 2]), :cExistingCapEnergy => BitSet([5]))
+    @test GenX.is_stage_linked(:cExistingTransCap, 5, linked)
+    @test GenX.is_stage_linked(:cExistingCap, 2, linked)
+    # A resource can be linked for one component only.
+    @test GenX.is_stage_linked(:cExistingCapEnergy, 5, linked)
+    @test !GenX.is_stage_linked(:cExistingCap, 5, linked)
 end
 
 @testset "Capacity built earlier is kept once building is disabled ($(myopic == 1 ? "myopic" : "perfect foresight"))" for myopic in (1, 0)
@@ -605,6 +623,10 @@ end
                 @test capacity(t, resource, start_col) ≈ built atol = CAPACITY_ATOL
                 @test capacity(t, resource, end_col) ≈ built atol = CAPACITY_ATOL
             end
+        end
+        # Only the battery's energy carries over: its discharge capacity follows the input files.
+        for t in 1:3
+            @test capacity(t, "battery", "EndCap") ≈ 400 + 100t atol = CAPACITY_ATOL
         end
     end
 end
@@ -1252,6 +1274,17 @@ end
         YAML.write_file(benders_settings, settings)
         @test_throws r"LPDCOPFHotstart is not supported for multi-stage runs" redirect_stdout(devnull) do
             run_genx_case!(staged, HiGHS.Optimizer)
+        end
+    end
+end
+
+@testset "Multi-stage runs reject a different resource order (Benders = $benders)" for benders in (0, 1)
+    mktempdir() do tmp
+        case = make_multistage_case(joinpath(tmp, "case"); benders)
+        path = joinpath(case, "inputs", "inputs_p2", "resources", "Vre.csv")
+        CSV.write(path, reverse(CSV.read(path, DataFrame)))
+        @test_throws r"in stage 1 but .* in stage 2" redirect_stdout(devnull) do
+            run_genx_case!(case, HiGHS.Optimizer)
         end
     end
 end
