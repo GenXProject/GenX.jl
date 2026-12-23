@@ -49,8 +49,10 @@ function write_capacity(path::AbstractString, inputs::Dict, setup::Dict, EP::Mod
     end
 
     capacity_constraint_dual = zeros(size(inputs["RESOURCE_NAMES"]))
-    for y in ids_with_positive(gen, max_cap_mw)
-        capacity_constraint_dual[y] = -dual.(EP[:cMaxCap][y])
+    if has_duals(EP)
+        for y in ids_with_positive(gen, max_cap_mw)
+            capacity_constraint_dual[y] = -dual(EP[:cMaxCap][y])
+        end
     end
 
     capcharge = zeros(size(inputs["RESOURCE_NAMES"]))
@@ -88,7 +90,8 @@ function write_capacity(path::AbstractString, inputs::Dict, setup::Dict, EP::Mod
             if i in inputs["RET_CAP_STOR"]
                 retcapenergy[i] = value(EP[:vRETCAPENERGY_VS][i])
             end
-            existingcapenergy[i] = existing_cap_mwh(gen[i]) # multistage functionality doesn't exist yet for VRE-storage resources
+            existingcapenergy[i] = MultiStage == 1 ? value(EP[:vEXISTINGCAPENERGY_VS][i]) :
+                                   existing_cap_mwh(gen[i])
         end
     end
 
@@ -151,7 +154,7 @@ function write_capacity(path::AbstractString, inputs::Dict, setup::Dict, EP::Mod
         EndChargeCap = sum(dfCap[!, :EndChargeCap]))
 
     dfCap = vcat(dfCap, total)
-    CSV.write(joinpath(path, "capacity.csv"), dfCap)
+    write_table(path, "capacity", dfCap)
 
     if !isempty(ALLAM_CYCLE_LOX)
         @info "Capacity output for Allam Cycle LOX resources that is included in the capacity.csv file is for the sCO2Turbine in an Allam Cycle LOX resource."

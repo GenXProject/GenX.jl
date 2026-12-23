@@ -8,13 +8,8 @@ function write_reg(path::AbstractString, inputs::Dict, setup::Dict, EP::Model)
     reg = value.(EP[:vREG][REG, :].data) * scale_factor
 
     dfReg = DataFrame(Resource = resources, Zone = zones)
-    dfReg.AnnualSum = reg * inputs["omega"]
-
-    filepath = joinpath(path, "reg.csv")
-    if setup["WriteOutputs"] == "annual"
-        write_annual(filepath, dfReg)
-    else # setup["WriteOutputs"] == "full"
-        write_fulltimeseries(filepath, reg, dfReg)
-    end
+    write_timeseries(path, setup,
+        TimeSeriesOutput("reg", dfReg, reg;
+            annual = annual_sum(reg, inputs), total = true))
     return nothing
 end

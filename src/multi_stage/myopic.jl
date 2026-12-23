@@ -24,7 +24,10 @@ function run_myopic_multistage(outpath::AbstractString, models_d::Dict, setup::D
     num_stages = settings_d["NumStages"]  # Total number of investment planning stages
     write_intermittent_outputs = settings_d["WriteIntermittentOutputs"] == 1 # 1 if write outputs for each stage
 
+    validate_transmission_multistage(setup, inputs_d)
+    validate_resource_order_multistage(inputs_d, num_stages)
     start_cap_d, cap_track_d = configure_ddp_dicts(setup, inputs_d[1])
+    tracked_resources = tracked_capacity_resources(inputs_d, num_stages)
 
     ## solve
     for t in 1:num_stages
@@ -37,7 +40,7 @@ function run_myopic_multistage(outpath::AbstractString, models_d::Dict, setup::D
             models_d[t] = fix_initial_investments(models_d[t - 1],
                 models_d[t],
                 start_cap_d,
-                inputs_d[t])
+                tracked_resources[t])
 
             # Fix capacity tracking variables for endogenous retirements
             models_d[t] = fix_capacity_tracking(models_d[t - 1],
@@ -51,6 +54,10 @@ function run_myopic_multistage(outpath::AbstractString, models_d::Dict, setup::D
         models_d[t], inputs_d[t]["solve_time"] = solve_model(models_d[t], setup)
 
         if write_intermittent_outputs
+            # Output writers read CurStage to work out which stage they are
+            # reporting on. Without this it still holds whatever model
+            # generation left behind, i.e. the final stage, for every stage.
+            settings_d["CurStage"] = t
             outpath_cur = joinpath(outpath, "results_p$t")
             write_outputs(models_d[t], outpath_cur, setup, inputs_d[t])
         end

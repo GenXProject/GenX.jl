@@ -50,9 +50,9 @@ prevent_doubled_timedomainreduction(case)
 ```
 and if the function
 ```julia
-!time_domain_reduced_files_exist(TDRpath)
+!reuse_time_domain_reduced_files(case, settings_path, mysetup)
 ```
-returns true value, it then runs
+returns true value, that is, if the time domain reduced files do not exist or were created from inputs that have since changed, it then runs
 ```julia
 cluster_inputs(case, settings_path, mysetup)
 ```

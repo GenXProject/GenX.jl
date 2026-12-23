@@ -34,12 +34,9 @@ The following tables summarize the model settings parameters and their default/p
 |LDSAdditionalConstraints | Flag to activate additional constraints for long duration storage resources to prevent violation of SoC limits in non-representative periods.|
 ||1 = activate additional constraints.|
 ||0 = do not activate additional constraints.|
-|HourlyMatching| Constraint to match generation from clean sources with hourly consumption.|
-||1 = Constraint is active.|
-||0 = Constraint is not active.|
-|HydrogenHourlyMatching | Flag to allow hydrogen production to contribute to the hourly clean supply matching constraint.|
-||1 = Hydrogen production contributes to the hourly clean supply matching constraint.|
-||0 = Hydrogen production does not contribute to the hourly clean supply matching constraint.|
+|LDES_Feasible | Flag controlling whether penalized slack variables are added to the long-duration energy storage (LDES) inter-period constraints to guarantee subproblem feasibility. Applies to both the traditional LDES module and the co-located VRE-storage module, and is relevant when representative periods are used (`REP_PERIOD > 1`) and/or under Benders decomposition. See the [Benders Decomposition](@ref) section for details.|
+||0 = (default) add slack variables to the LDES constraints, guaranteeing feasibility.|
+||1 = do **not** add any slack variables to the LDES constraints in either the traditional LDES module or the VRE-storage module.|
 
 ## 2. Solution strategy
 
@@ -49,6 +46,9 @@ The following tables summarize the model settings parameters and their default/p
 ||1 = Scaling is activated. |
 ||0 = Scaling is not activated. |
 |ObjScale| Parameter value to scale the objective function during optimization.|
+|Benders| Flag on whether to use [Benders Decomposition](https://en.wikipedia.org/wiki/Benders_decomposition) or not. When enabled, the algorithm is configured through a separate `benders_settings.yml` file (documented in the [Benders Decomposition](@ref) section), not in `genx_settings.yml`. |
+|| 0 = Monolithic formulation for solving model|
+|| 1 = Benders Decomposition applied to solve the model |
 |MultiStage | Model multiple planning stages |
 ||1 = Model multiple planning stages as specified in `multi_stage_settings.yml` |
 ||0 = Model single planning stage |
@@ -87,6 +87,15 @@ The following tables summarize the model settings parameters and their default/p
 |HydrogenMinimumProduction | Hydrogen production requirements from electrolyzers.|
 |1 = Constraint is active.|
 ||0 = Constraint is not active.| 
+|HourlyMatchingRequirement| Constraint to match generation from clean sources with hourly consumption.|
+||1 = Constraint is active.|
+||0 = Constraint is not active.|
+|Markets| Flag for trading electricity with an external market at exogenous hourly prices, in the zones set in `Zones_markets.csv`.|
+|| Default = 0 (no market).|
+|| 1 = active. Requires `Zones_markets.csv`, `Market_price.csv` and `Market_emissions.csv` in the system folder.|
+|MarketDualFlow| Only used if `Markets = 1`. Whether a market zone may buy and sell in the same time step.|
+|| Default = 1 (buying and selling in the same time step allowed; the model stays linear).|
+|| 0 = a zone either buys or sells in each time step (adds binary variables; not supported with Benders).|
 
 ## 4. Network related
 
@@ -97,7 +106,13 @@ The following tables summarize the model settings parameters and their default/p
 ||0 = modeling single zone or for multi-zone problems in which inter regional transmission expansion is not allowed.|
 | DC\_OPF | Flag for using the DC-OPF formulation for calculating transmission line MW flows and imposing constraints.|
 ||1 = use DC-OPF formulation|
-||0 = do not use DC-OPF formulation|
+||0 = do not use DC-OPF formulation (transport / "pipe-flow" model)|
+|DiscreteInvestments | Flag for discrete (binary/integer) investment decisions. Enables fixed-size new transmission lines on corridors flagged with `Discrete_Build = 1` in `Network.csv`, and integer capacity builds for resources with a `Discrete_Build` column. Makes the model a MILP. See [DC-OPF and Transmission Expansion](@ref).|
+||1 = active|
+||0 = all investments are continuous|
+|Bilinear\_DC\_OPF | Formulation used for the flow–angle coupling on discrete candidate lines. Only relevant when `DC_OPF = 1` and `DiscreteInvestments = 1`.|
+||0 = big-M relaxation; keeps the model mixed-integer **linear** (default)|
+||1 = exact bilinear coupling; tighter and needs no big-M, but makes the model mixed-integer **nonlinear** and requires a solver supporting bilinear terms (e.g. Gurobi)|
 |Trans\_Loss\_Segments | Number of segments to use in piece-wise linear approximation of losses.|
 ||1: linear|
 ||>=2: piece-wise quadratic|
@@ -120,6 +135,13 @@ The following tables summarize the model settings parameters and their default/p
 ||1 = write the full time series of the model outputs.|
 ||0 = write only the reduced time series of the model outputs.|
 | OutputFullTimeSeriesFolder | Name of the folder where the full time series of the model outputs will be stored inside the results directory (default: Full_TimeSeries).|
+| OutputSink | Where model outputs are written. See [Output formats](@ref).|
+|| "files" = one file per output in the results folder (default).|
+|| "duckdb" = all outputs as tables in one DuckDB database, `results.duckdb`, in the results folder.|
+| TimeSeriesFormat | File format for time-series outputs (e.g. `power`, `prices`) when `OutputSink` is "files". Other outputs are always CSV.|
+|| "csv" = GenX's transposed CSV layout (default).|
+|| "csv.gz" = the same layout, gzip-compressed.|
+|| "parquet" = Parquet files in the long layout.|
 |OverwriteResults | Flag for overwriting the output results from the previous run.|
 ||1 = overwrite the results.|
 ||0 = do not overwrite the results.|
