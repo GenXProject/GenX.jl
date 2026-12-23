@@ -136,6 +136,36 @@ end
     end
 end
 
+@testset "Building again after a frozen stage, Myopic = $myopic" for myopic in (1, 0)
+    # Solar builds exactly 500 MW in stage 1, is frozen in stage 2, and has to reach at least
+    # 800 MW in stage 3, starting from the 500 MW it kept.
+    mktempdir() do tmp
+        case = joinpath(tmp, "new_build")
+        cp(test_path_new_build, case)
+        for (t, new_build, min_cap, max_cap) in ((1, 1, 500, 500), (2, 0, 0, -1), (3, 1, 800, -1))
+            path = joinpath(case, "inputs_p$t", "resources", "Vre.csv")
+            df = CSV.read(path, DataFrame)
+            row = findfirst(==("solar_pv"), df.Resource)
+            df[row, :New_Build] = new_build
+            df[row, :Min_Cap_MW] = min_cap
+            df[row, :Max_Cap_MW] = max_cap
+            CSV.write(path, df)
+        end
+        setup = deepcopy(genx_setup)
+        setup["MultiStageSettingsDict"]["Myopic"] = myopic
+        EP, inputs, _ = redirect_stdout(devnull) do
+            run_genx_case_testing(case, setup)
+        end
+        solar = findfirst(==("solar_pv"), inputs[1]["RESOURCE_NAMES"])
+        # GW, with an allowance for solver accuracy
+        @test value(EP[1][:eTotalCap][solar]) ≈ 0.5 atol = 1e-4
+        @test value(EP[2][:eTotalCap][solar]) ≈ 0.5 atol = 1e-4
+        @test value(EP[3][:vEXISTINGCAP][solar]) ≈ 0.5 atol = 1e-4
+        @test value(EP[3][:vCAP][solar]) >= 0.3 - 1e-4
+        @test value(EP[3][:eTotalCap][solar]) ≈ 0.5 + value(EP[3][:vCAP][solar]) atol = 1e-4
+    end
+end
+
 @testset "Resources whose capacity carries over between stages" begin
     inputs_d = Dict(
         1 => Dict("RET_CAP" => [1], "NEW_CAP" => [2]),
