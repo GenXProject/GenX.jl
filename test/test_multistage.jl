@@ -91,7 +91,41 @@ write_testlog(test_path,
     "Testing that the resource with New_Build = 0 did not expand capacity",
     new_build_test_result)
 
+"""Set the `column => value` pairs of `resource` in `file` of stage `t` of the case in `case`."""
+function edit_resource!(case::AbstractString, t::Int, file::AbstractString,
+        resource::AbstractString, values::Pair...)
+    path = joinpath(case, "inputs_p$t", "resources", file)
+    df = CSV.read(path, DataFrame)
+    row = findfirst(==(resource), df.Resource)
+    for (column, v) in values
+        df[row, column] = v
+    end
+    CSV.write(path, df)
+end
+
+"""
+Copy the `new_build` case to `dst` with a solar plant that is built in stage 1 and frozen from
+stage 2 on, and a wind plant that is never eligible to build or retire and whose existing capacity
+is set by each stage's input files. Returns `dst`.
+"""
+function make_frozen_vre_case(dst::AbstractString)
+    cp(test_path_new_build, dst)
+    for (t, wind_cap) in enumerate((1000, 1500, 2000))
+        edit_resource!(dst, t, "Vre.csv", "solar_pv", :New_Build => Int(t == 1),
+            :Can_Retire => 0, :Existing_Cap_MW => 0, :Min_Cap_MW => t == 1 ? 500 : 0)
+        edit_resource!(dst, t, "Vre.csv", "onshore_wind", :New_Build => 0, :Can_Retire => 0,
+            :Existing_Cap_MW => wind_cap)
+    end
+    return dst
+end
+
 @testset "Capacity carryover after building is disabled" begin
+    EP, inputs, _ = mktempdir() do tmp
+        case = make_frozen_vre_case(joinpath(tmp, "case"))
+        redirect_stdout(devnull) do
+            run_genx_case_testing(case, genx_setup)
+        end
+    end
     solar = findfirst(==("solar_pv"), inputs[1]["RESOURCE_NAMES"])
     wind = findfirst(==("onshore_wind"), inputs[1]["RESOURCE_NAMES"])
     built = value(EP[1][:vCAP][solar])
@@ -107,17 +141,11 @@ end
 @testset "Capacity carryover: solar and energy-only storage, Myopic = $myopic" for myopic in (1, 0)
     # Issue 916. The battery has a fixed 500 MW of discharge capacity, so it builds energy alone.
     mktempdir() do tmp
-        case = joinpath(tmp, "new_build")
-        cp(test_path_new_build, case)
+        case = make_frozen_vre_case(joinpath(tmp, "case"))
         for t in 1:3
-            path = joinpath(case, "inputs_p$t", "resources", "Storage.csv")
-            df = CSV.read(path, DataFrame)
-            df.New_Build .= Int(t == 1)
-            df.Can_Retire .= 0
-            df.Existing_Cap_MW .= 500
-            df.Max_Cap_MW .= 0
-            df.Min_Cap_MWh .= t == 1 ? 1000 : 0
-            CSV.write(path, df)
+            edit_resource!(case, t, "Storage.csv", "battery", :New_Build => Int(t == 1),
+                :Can_Retire => 0, :Existing_Cap_MW => 500, :Max_Cap_MW => 0,
+                :Min_Cap_MWh => t == 1 ? 1000 : 0)
         end
         setup = deepcopy(genx_setup)
         setup["MultiStageSettingsDict"]["Myopic"] = myopic
@@ -125,11 +153,17 @@ end
             run_genx_case_testing(case, setup)
         end
         names = inputs[1]["RESOURCE_NAMES"]
-        for (resource, total) in (("solar_pv", :eTotalCap), ("battery", :eTotalCapEnergy))
+        # Stage 1 has to build at least the minimum capacity in its input files, in GW or GWh.
+        for (resource, total, existing_cap, minimum_built) in (
+            ("solar_pv", :eTotalCap, GenX.existing_cap_mw, 0.5),
+            ("battery", :eTotalCapEnergy, GenX.existing_cap_mwh, 1.0))
             y = findfirst(==(resource), names)
             built = value(EP[1][total][y])
-            @test built > 0.1 # GW or GWh
+            @test built >= minimum_built - 1e-4
             for t in 2:3
+                # The input files give no existing capacity, so a stage that fell back to them
+                # could not match `built` by coincidence.
+                @test existing_cap(inputs[t]["RESOURCES"][y]) == 0
                 @test value(EP[t][total][y]) ≈ built rtol = 1e-4
             end
         end
@@ -140,16 +174,10 @@ end
     # Solar builds exactly 500 MW in stage 1, is frozen in stage 2, and has to reach at least
     # 800 MW in stage 3, starting from the 500 MW it kept.
     mktempdir() do tmp
-        case = joinpath(tmp, "new_build")
-        cp(test_path_new_build, case)
+        case = make_frozen_vre_case(joinpath(tmp, "case"))
         for (t, new_build, min_cap, max_cap) in ((1, 1, 500, 500), (2, 0, 0, -1), (3, 1, 800, -1))
-            path = joinpath(case, "inputs_p$t", "resources", "Vre.csv")
-            df = CSV.read(path, DataFrame)
-            row = findfirst(==("solar_pv"), df.Resource)
-            df[row, :New_Build] = new_build
-            df[row, :Min_Cap_MW] = min_cap
-            df[row, :Max_Cap_MW] = max_cap
-            CSV.write(path, df)
+            edit_resource!(case, t, "Vre.csv", "solar_pv", :New_Build => new_build,
+                :Min_Cap_MW => min_cap, :Max_Cap_MW => max_cap)
         end
         setup = deepcopy(genx_setup)
         setup["MultiStageSettingsDict"]["Myopic"] = myopic
