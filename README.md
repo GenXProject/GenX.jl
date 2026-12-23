@@ -40,7 +40,7 @@ The 'main' branch is the current master branch of GenX. The various subdirectori
 
 ## Requirements
 
-GenX (v0.4.6) requires Julia v1.10 (the long-term-support release) or later, with a minimum version of the package JuMP v1.1.1.
+GenX (v0.5.0) requires Julia v1.10 (the long-term-support release) or later, with a minimum version of the package JuMP v1.1.1.
 We recommend the users to either stick to a particular version of Julia to run GenX. If however, the users decide to switch between versions, it's very important to delete the old `Manifest.toml` file and do a fresh build of GenX when switching between Julia versions.
 
 There is also an older version of GenX, which is also currently maintained and runs on Julia 1.3.x and 1.4.x series.

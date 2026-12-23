@@ -2,7 +2,7 @@
 This guide will walk you through the steps to install Julia, the GenX package, and the required dependencies to run GenX.
 
 ## Installing Julia
-GenX (v0.4.6) requires Julia v1.10 (the long-term-support release) or later, with a minimum version of the package [JuMP](https://jump.dev/JuMP.jl/stable/) v1.1.1. To install Julia, please follow the instructions on the [Julia website](https://julialang.org/downloads/).
+GenX (v0.5.0) requires Julia v1.10 (the long-term-support release) or later, with a minimum version of the package [JuMP](https://jump.dev/JuMP.jl/stable/) v1.1.1. To install Julia, please follow the instructions on the [Julia website](https://julialang.org/downloads/).
 
 !!! note "Note" 
     We recommend the users to stick to a particular version of Julia to run GenX. If however, the users decide to switch between versions, it's very important to delete the old `Manifest.toml` file and do a fresh build of GenX.
